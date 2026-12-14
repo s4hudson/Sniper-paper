@@ -1,31 +1,275 @@
-name: tracker
-on:
-  schedule:
-    - cron: "*/20 * * * *"
-  workflow_dispatch:
-permissions:
-  contents: write
-concurrency:
-  group: tracker
-  cancel-in-progress: false
-jobs:
-  run:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install requests
-      - run: python Tracker.py
-        env:
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-      - name: Save results
-        run: |
-          git config user.name "tracker-bot"
-          git config user.email "tracker-bot@users.noreply.github.com"
-          git add results.csv bots.txt
-          git commit -m "results" || echo "nothing new"
-          git pull --rebase
-          git push
+import requests, time, os, csv
+from collections import defaultdict, Counter
+from datetime import datetime, timezone
+
+BASE = "https://api.geckoterminal.com/api/v2/networks/solana"
+H = {"accept": "application/json"}
+TOPIC = os.environ.get("NTFY_TOPIC", "")
+HKEY = os.environ.get("HELIUS_KEY", "")
+RPC = "https://mainnet.helius-rpc.com/?api-key=" + HKEY
+SEED_BOTS = {
+    "Gygj9QQby4j2jryqyqBHvLP7ctv2SaANgh4sCb69BUpA",
+    "FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT",
+    "8SvzHjy5FK9875uNEK5hbU1iszoDLSna6akxKt4LLb99",
+}
+STOP, TP1, TP2, COST = -35, 100, 200, 4
+HOLD_SECS, CHECK_SECS, EARLY_N = 600, 15, 10
+HEADER = ["time_utc", "token", "verdict", "buyers", "trades_per_buyer", "top_pct",
+          "runup_pct", "peak_pct", "net_pct", "exit", "mc_sol",
+          "fresh_early_buyers", "insider_flags"]
+
+def notify(msg):
+    print("NOTIFY:", msg)
+    if TOPIC:
+        try:
+            requests.post("https://ntfy.sh/" + TOPIC, data=msg.encode("utf-8"), timeout=10)
+        except Exception as e:
+            print("notify failed:", e)
+
+def get(url, tries=4):
+    for i in range(tries):
+        r = requests.get(url, headers=H, timeout=20)
+        if r.status_code == 429:
+            time.sleep(15 * (i + 1))
+            continue
+        r.raise_for_status()
+        return r.json()
+    raise Exception("still rate limited")
+
+def pool_info(addr):
+    a = get(f"{BASE}/pools/{addr}")["data"]["attributes"]
+    price = float(a.get("base_token_price_usd") or 0)
+    fdv = float(a.get("fdv_usd") or 0)
+    sol = float(a.get("quote_token_price_usd") or 0)
+    return price, (fdv / sol if sol else 0)
+
+# ---------- insider check (Helius) ----------
+def rpc(method, params):
+    time.sleep(0.15)
+    r = requests.post(RPC, json={"jsonrpc": "2.0", "id": 1, "method": method,
+                                 "params": params}, timeout=20)
+    r.raise_for_status()
+    j = r.json()
+    if "error" in j:
+        raise Exception(j["error"])
+    return j["result"]
+
+def oldest_sig(addr, max_pages):
+    before, last = None, None
+    for _ in range(max_pages):
+        opts = {"limit": 1000}
+        if before:
+            opts["before"] = before
+        sigs = rpc("getSignaturesForAddress", [addr, opts])
+        if not sigs:
+            return last, True
+        last = sigs[-1]
+        if len(sigs) < 1000:
+            return last, True
+        before = last["signature"]
+    return last, False
+
+def get_tx(sig):
+    return rpc("getTransaction", [sig, {"encoding": "jsonParsed",
+                                        "maxSupportedTransactionVersion": 0}])
+
+def first_key(tx):
+    k = tx["transaction"]["message"]["accountKeys"][0]
+    return k["pubkey"] if isinstance(k, dict) else k
+
+def creator_of(mint):
+    s, complete = oldest_sig(mint, 3)
+    if not s or not complete:
+        return None
+    tx = get_tx(s["signature"])
+    return first_key(tx) if tx else None
+
+def funder_of(wallet):
+    s, complete = oldest_sig(wallet, 1)
+    if not s or not complete:
+        return None, False  # busy old wallet: not fresh, funder unknown
+    fresh = bool(s.get("blockTime")) and time.time() - s["blockTime"] < 86400
+    tx = get_tx(s["signature"])
+    if not tx:
+        return None, fresh
+    for ins in tx["transaction"]["message"]["instructions"]:
+        pr = ins.get("parsed")
+        if not isinstance(pr, dict):
+            continue
+        info = pr.get("info", {})
+        if pr.get("type") == "transfer" and info.get("destination") == wallet:
+            return info.get("source"), fresh
+        if pr.get("type") == "createAccount" and info.get("newAccount") == wallet:
+            return info.get("source"), fresh
+    payer = first_key(tx)
+    return (payer if payer != wallet else None), fresh
+
+def insider_check(mint, early):
+    flags, fresh_n = [], 0
+    try:
+        creator = creator_of(mint)
+        funders = {}
+        for w in early:
+            f, fresh = funder_of(w)
+            if fresh:
+                fresh_n += 1
+            if f:
+                funders[w] = f
+        if creator and creator in funders.values():
+            flags.append("creator funded a buyer")
+        top = Counter(funders.values()).most_common(1)
+        if top and top[0][1] >= 3:
+            flags.append(f"{top[0][1]} buyers share a funder")
+        if fresh_n >= 5:
+            flags.append(f"{fresh_n}/{len(early)} fresh wallets")
+        return flags, fresh_n, True
+    except Exception as e:
+        print("  insider check error:", e)
+        return [], fresh_n, False
+
+# ---------- main ----------
+try:
+    with open("bots.txt") as f:
+        bots = set(l.strip() for l in f if l.strip())
+except FileNotFoundError:
+    bots = set()
+bots |= SEED_BOTS
+
+if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+    notify("Tracker v5 online (test run). Insider check: " + ("ON" if HKEY else "OFF - no key"))
+
+seen, pools = set(), []
+for p in get(BASE + "/new_pools?page=1")["data"]:
+    a = p["attributes"]
+    if p["relationships"]["dex"]["data"]["id"] != "pump-fun" or a["address"] in seen:
+        continue
+    seen.add(a["address"])
+    mint = p["relationships"]["base_token"]["data"]["id"].split("_", 1)[1]
+    pools.append((a["name"], a["address"], mint, float(a.get("base_token_price_usd") or 0)))
+pools = pools[:8]
+print("Tracking", len(pools), "tokens. Waiting 3 minutes...")
+time.sleep(180)
+
+bad_hits = defaultdict(set)
+positions = []
+for name, addr, mint, p0 in pools:
+    time.sleep(6)
+    try:
+        trades = get(f"{BASE}/pools/{addr}/trades")["data"]
+    except Exception as e:
+        print(name, "skipped:", e)
+        continue
+    buy_usd, sell_total = defaultdict(float), 0.0
+    for t in trades:
+        x = t["attributes"]
+        usd = float(x.get("volume_in_usd") or 0)
+        if x.get("kind") == "buy":
+            buy_usd[x.get("tx_from_address")] += usd
+        else:
+            sell_total += usd
+    buyers = len(buy_usd)
+    buy_total = sum(buy_usd.values())
+    top = max(buy_usd.values(), default=0) / buy_total * 100 if buy_total else 0
+    per = len(trades) / buyers if buyers else 0
+    dumped = buy_total > 0 and sell_total >= 0.9 * buy_total
+    bot_share = sum(v for w, v in buy_usd.items() if w in bots) / buy_total * 100 if buy_total else 0
+
+    flags = []
+    if buyers < 25: flags.append("few buyers")
+    if top > 30: flags.append("one wallet dominates")
+    if per > 5: flags.append("fake volume?")
+    if dumped: flags.append("dumped")
+    if bot_share > 20: flags.append(f"known bots {bot_share:.0f}%")
+
+    if not flags: verdict = "PASS"
+    elif flags == ["few buyers"] and buyers >= 15: verdict = "WATCH"
+    else: verdict = "SKIP"
+    if per > 5 or dumped:
+        for w in buy_usd: bad_hits[w].add(name)
+
+    print(f"{verdict} {name}: {buyers} buyers | {per:.1f}/buyer | buys ${buy_total:.0f} "
+          f"vs sells ${sell_total:.0f} | top {top:.0f}% | {', '.join(flags) or 'clean'}")
+
+    if verdict == "SKIP":
+        continue
+
+    ins_flags, fresh_n, ok = [], "", False
+    if HKEY:
+        buys = sorted((t["attributes"] for t in trades if t["attributes"].get("kind") == "buy"),
+                      key=lambda x: x.get("block_timestamp") or "")
+        early = []
+        for x in buys:
+            w = x.get("tx_from_address")
+            if w and w not in early:
+                early.append(w)
+            if len(early) == EARLY_N:
+                break
+        ins_flags, fresh_n, ok = insider_check(mint, early)
+        print(f"  insider check: {', '.join(ins_flags) or 'clean'} | fresh wallets {fresh_n}/{len(early)}")
+        if ins_flags:
+            verdict = "INSIDER"  # still paper-traded so we can measure the filter
+    ins_text = "; ".join(ins_flags) if ins_flags else ("clean" if ok else "not checked")
+
+    time.sleep(6)
+    try:
+        pe, mc = pool_info(addr)
+    except Exception as e:
+        print("  price failed:", e)
+        continue
+    run = (pe / p0 - 1) * 100 if p0 else 0
+    notify(f"{verdict}: {name} | {buyers} buyers | mc {mc:.0f} SOL | up {run:+.0f}% since listing "
+           f"| insiders: {ins_text}. Paper trade started.")
+    positions.append({"v": verdict, "name": name, "addr": addr, "entry": pe, "mc": mc,
+                      "buyers": buyers, "per": per, "top": top, "run": run,
+                      "fresh": fresh_n, "ins": ins_text,
+                      "left": 1.0, "real": 0.0, "done": False, "peak": 0.0,
+                      "last": 0.0, "exit": "time stop"})
+
+new_bots = {w for w, s in bad_hits.items() if len(s) >= 2} - bots
+bots |= new_bots
+print("New bot wallets:", len(new_bots), "| total:", len(bots))
+with open("bots.txt", "w") as f:
+    f.write("\n".join(sorted(bots)) + "\n")
+
+start = time.time()
+while positions and time.time() - start < HOLD_SECS and not all(p["done"] for p in positions):
+    time.sleep(CHECK_SECS)
+    el = int(time.time() - start)
+    for pos in positions:
+        if pos["done"]:
+            continue
+        try:
+            p, _ = pool_info(pos["addr"])
+        except Exception:
+            continue
+        chg = (p / pos["entry"] - 1) * 100 if pos["entry"] else 0
+        pos["last"], pos["peak"] = chg, max(pos["peak"], chg)
+        if chg <= STOP:
+            pos["real"] += pos["left"] * chg
+            pos["left"], pos["done"], pos["exit"] = 0, True, f"stop {el}s"
+            continue
+        if pos["left"] == 1.0 and chg >= TP1:
+            pos["real"] += 0.5 * chg
+            pos["left"] = 0.5
+        if chg >= TP2:
+            pos["real"] += pos["left"] * chg
+            pos["left"], pos["done"], pos["exit"] = 0, True, f"3x {el}s"
+
+old_rows = []
+if os.path.exists("results.csv"):
+    with open("results.csv", newline="") as f:
+        old_rows = list(csv.reader(f))[1:]
+with open("results.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(HEADER)
+    for r in old_rows:
+        w.writerow(r + [""] * (len(HEADER) - len(r)))
+    for pos in positions:
+        if not pos["done"]:
+            pos["real"] += pos["left"] * pos["last"]
+        net = pos["real"] - COST
+        w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), pos["name"],
+                    pos["v"], pos["buyers"], f"{pos['per']:.1f}", f"{pos['top']:.0f}",
+                    f"{pos['run']:.0f}", f"{pos['peak']:.0f}", f"{net:.0f}", pos["exit"],
+                    f"{pos['mc']:.0f}", pos["fresh"], pos["ins"]])
+        notify(f"RESULT {pos['v']} {pos['name']}: net {net:+.0f}% | peak {pos['peak']:+.0f}% | {pos['exit']}")
