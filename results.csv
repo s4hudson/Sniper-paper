@@ -1,1 +1,2 @@
-time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pct,exit
+time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pct,exit,mc_sol,fresh_early_buyers,insider_flags
+2026-12-14 21:41,seeders / SOL,PASS,70,2.3,11,2,0,-63,stop 135s,71,1,clean
