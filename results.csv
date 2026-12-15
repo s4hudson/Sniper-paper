@@ -2,3 +2,5 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-14 21:41,seeders / SOL,PASS,70,2.3,11,2,0,-63,stop 135s,71,1,clean
 2026-12-15 05:55,SNOW / SOL,PASS,207,1.4,4,39,7,3,time stop,383,4,clean
 2026-12-15 17:10,NOAH / SOL,PASS,99,2.6,10,17,57,47,time stop,39,0,clean
+2026-12-15 18:31,PASSION / SOL,PASS,109,2.8,22,311,88,84,time stop,223,0,clean
+2026-12-15 18:31,VIBESCHOOL / SOL,PASS,187,1.6,18,148,0,-4,time stop,384,1,clean
