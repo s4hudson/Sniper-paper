@@ -146,7 +146,7 @@ for p in get(BASE + "/new_pools?page=1")["data"]:
     seen.add(a["address"])
     mint = p["relationships"]["base_token"]["data"]["id"].split("_", 1)[1]
     pools.append((a["name"], a["address"], mint, float(a.get("base_token_price_usd") or 0)))
-pools = pools[:8]
+pools = pools[:20]
 print("Tracking", len(pools), "tokens. Waiting 3 minutes...")
 time.sleep(180)
 
