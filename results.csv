@@ -20,3 +20,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-16 21:01,Raven / AMZNx,PASS,30,2.6,13,10,0,-10,time stop,14,0,clean
 2026-12-16 21:46,Zoolander / SOL,WATCH,21,1.7,21,9,0,-19,time stop,38,0,clean
 2026-12-16 23:16,420 / SOL,WATCH,24,1.7,15,0,0,-4,time stop,383,3,clean
+2026-12-16 23:40,MEMEMAN / stonks,PASS,32,2.7,7,48,76,-50,stop 195s,7550995,0,clean
