@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -28,3 +30,4 @@ jobs:
           git commit -m "results" || echo "nothing new"
           git pull --rebase
           git push
+
