@@ -11,3 +11,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-16 09:01,Calla / SOL,PASS,118,2.5,11,185,0,-4,time stop,409,3,clean
 2026-12-16 12:01,Vyral / SOL,PASS,33,1.7,17,35,0,-21,time stop,50,0,not checked
 2026-12-16 15:16,dollar / USDC,PASS,59,2.0,19,-9,0,-8,time stop,4185,0,not checked
+2026-12-16 15:51,Inu / SOL,PASS,106,2.8,4,69,0,-62,stop 15s,89,1,clean
