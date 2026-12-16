@@ -18,3 +18,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-16 18:24,BOTTOM / SOL,PASS,28,2.0,23,-15,207,189,3x 150s,32,0,not checked
 2026-12-16 19:16,vibeANT / ANT,WATCH,18,2.6,17,10,0,-12,time stop,26,0,not checked
 2026-12-16 21:01,Raven / AMZNx,PASS,30,2.6,13,10,0,-10,time stop,14,0,clean
+2026-12-16 21:46,Zoolander / SOL,WATCH,21,1.7,21,9,0,-19,time stop,38,0,clean
