@@ -25,3 +25,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-17 04:33,DICE / WBTC,WATCH,18,2.0,17,-10,179,68,time stop,0,0,not checked
 2026-12-17 05:21,NEMO / NVDAx,PASS,109,2.8,14,165,0,-74,stop 15s,162,0,clean
 2026-12-17 07:30,One / 1nu,PASS,51,2.3,14,85,15,-16,time stop,63338250,0,not checked
+2026-12-17 11:56,ONION / SOL,INSIDER,42,2.0,23,19,10,-62,stop 300s,68,5,5/10 fresh wallets
