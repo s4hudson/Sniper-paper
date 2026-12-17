@@ -23,3 +23,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-16 23:40,MEMEMAN / stonks,PASS,32,2.7,7,48,76,-50,stop 195s,7550995,0,clean
 2026-12-17 04:33,ORDYNALS / SOL,PASS,108,2.8,11,296,0,-4,time stop,385,1,clean
 2026-12-17 04:33,DICE / WBTC,WATCH,18,2.0,17,-10,179,68,time stop,0,0,not checked
+2026-12-17 05:21,NEMO / NVDAx,PASS,109,2.8,14,165,0,-74,stop 15s,162,0,clean
