@@ -1,4 +1,4 @@
-import requests, time, os, csv
+import requests, time, os, csv, base64, struct
 from collections import defaultdict, Counter
 from datetime import datetime, timezone
 
@@ -18,6 +18,12 @@ COST = 7
 # GeckoTerminal caches API responses ~30-60s, so polling faster than this mostly re-reads
 # the same price. Exits are therefore approximate (a real stop would fill worse).
 HOLD_SECS, CHECK_SECS, EARLY_N = 600, 20, 10
+# With a Helius key, open positions are priced straight from the pump.fun bonding-curve
+# account (real time, one getMultipleAccounts call for all positions), so the stop sees
+# the price within ~CHAIN_CHECK_SECS instead of a 30-60s old cached price.
+# ~120 RPC calls per 10-min hold; keep an eye on Helius credits.
+CHAIN_CHECK_SECS = 5
+PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 WSOL = "So11111111111111111111111111111111111111112"
 # pump.fun tokens graduate to PumpSwap around ~380-410 SOL market cap. After that the
 # pump-fun pool stops trading and its price freezes, so a paper trade there measures nothing.
@@ -26,7 +32,8 @@ HEADER = ["time_utc", "token", "verdict", "buyers", "trades_per_buyer", "top_pct
           "runup_pct", "peak_pct", "net_pct", "exit", "mc_sol",
           "fresh_early_buyers", "insider_flags",
           # added Dec 17 2026 (older rows are blank here)
-          "trough_pct", "price_moves", "age_at_entry_s", "cost_pct", "pool", "mint"]
+          "trough_pct", "price_moves", "age_at_entry_s", "cost_pct", "pool", "mint",
+          "price_src"]
 
 def notify(msg):
     print("NOTIFY:", msg)
@@ -70,6 +77,32 @@ def prices_multi(addrs):
                     out[a] = pool_info(a)[0]
                 except Exception:
                     pass
+    return out
+
+def curve_prices(addrs):
+    """Read pump.fun bonding curves on-chain: {address: (price_in_sol_ratio, complete)}.
+    GeckoTerminal's pump-fun pool address is the bonding-curve account. Layout after the
+    8-byte discriminator: virtual_token_reserves, virtual_sol_reserves, real_token_reserves,
+    real_sol_reserves, token_total_supply (u64 each), then complete (bool)."""
+    out = {}
+    if not HKEY or not addrs:
+        return out
+    for i in range(0, len(addrs), 100):
+        chunk = addrs[i:i + 100]
+        try:
+            vals = rpc("getMultipleAccounts", [chunk, {"encoding": "base64"}])["value"]
+        except Exception as e:
+            print("  curve read failed:", e)
+            continue
+        for a, acc in zip(chunk, vals):
+            if not acc or acc.get("owner") != PUMP_PROGRAM:
+                continue
+            d = base64.b64decode(acc["data"][0])
+            if len(d) < 49:
+                continue
+            vt, vs = struct.unpack_from("<2Q", d, 8)
+            if vt:
+                out[a] = (vs / vt, bool(d[48]))
     return out
 
 def age_secs(created):
@@ -262,6 +295,13 @@ for name, addr, mint, p0, created in pools:
     if mc >= MAX_ENTRY_MC_SOL:
         print(f"  skip {name}: mc {mc:.0f} SOL, at or near graduation (price feed freezes)")
         continue
+    src = "gt"
+    cv = curve_prices([addr]).get(addr)
+    if cv:
+        if cv[1]:
+            print(f"  skip {name}: bonding curve already complete (graduated)")
+            continue
+        pe, src = cv[0], "chain"  # entry in the same units as the on-chain checks
     notify(f"{verdict}: {name} | {buyers} buyers | mc {mc:.0f} SOL | up {run:+.0f}% since listing "
            f"| insiders: {ins_text}. Paper trade started.")
     positions.append({"v": verdict, "name": name, "addr": addr, "entry": pe, "mc": mc,
@@ -269,7 +309,7 @@ for name, addr, mint, p0, created in pools:
                       "fresh": fresh_n, "ins": ins_text, "pool": addr, "mint": mint,
                       "age": age_secs(created),
                       "left": 1.0, "real": 0.0, "done": False, "peak": 0.0,
-                      "trough": 0.0, "moves": 0, "prev": pe,
+                      "trough": 0.0, "moves": 0, "prev": pe, "src": src,
                       "last": 0.0, "exit": "time stop"})
 
 new_bots = {w for w, s in bad_hits.items() if len(s) >= 2} - bots
@@ -279,13 +319,29 @@ with open("bots.txt", "w") as f:
     f.write("\n".join(sorted(bots)) + "\n")
 
 start = time.time()
+any_chain = any(p["src"] == "chain" for p in positions)
+last_gt = 0.0
 while positions and time.time() - start < HOLD_SECS and not all(p["done"] for p in positions):
-    time.sleep(CHECK_SECS)
+    time.sleep(CHAIN_CHECK_SECS if any_chain else CHECK_SECS)
     el = int(time.time() - start)
     live = [pos for pos in positions if not pos["done"]]
-    px = prices_multi([pos["addr"] for pos in live])
+    chain = curve_prices([p["addr"] for p in live if p["src"] == "chain"])
+    gt_live = [p["addr"] for p in live if p["src"] == "gt"]
+    gt = {}
+    if gt_live and time.time() - last_gt >= CHECK_SECS:
+        gt, last_gt = prices_multi(gt_live), time.time()
     for pos in live:
-        p = px.get(pos["addr"])
+        if pos["src"] == "chain":
+            cv = chain.get(pos["addr"])
+            if not cv:
+                continue
+            p, complete = cv
+            if complete:  # graduated mid-hold: close at the last curve price
+                pos["real"] += pos["left"] * pos["last"]
+                pos["left"], pos["done"], pos["exit"] = 0, True, f"graduated {el}s"
+                continue
+        else:
+            p = gt.get(pos["addr"])
         if not p:
             continue
         if p != pos["prev"]:
@@ -325,5 +381,5 @@ with open("results.csv", "w", newline="") as f:
                     f"{pos['run']:.0f}", f"{pos['peak']:.0f}", f"{net:.0f}", pos["exit"],
                     f"{pos['mc']:.0f}", pos["fresh"], pos["ins"],
                     f"{pos['trough']:.0f}", pos["moves"], pos["age"], COST,
-                    pos["pool"], pos["mint"]])
+                    pos["pool"], pos["mint"], pos["src"]])
         notify(f"RESULT {pos['v']} {pos['name']}: net {net:+.0f}% | peak {pos['peak']:+.0f}% | {pos['exit']}")
