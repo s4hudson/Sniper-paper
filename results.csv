@@ -1,33 +1,33 @@
-time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pct,exit,mc_sol,fresh_early_buyers,insider_flags
-2026-12-14 21:41,seeders / SOL,PASS,70,2.3,11,2,0,-63,stop 135s,71,1,clean
-2026-12-15 05:55,SNOW / SOL,PASS,207,1.4,4,39,7,3,time stop,383,4,clean
-2026-12-15 17:10,NOAH / SOL,PASS,99,2.6,10,17,57,47,time stop,39,0,clean
-2026-12-15 18:31,PASSION / SOL,PASS,109,2.8,22,311,88,84,time stop,223,0,clean
-2026-12-15 18:31,VIBESCHOOL / SOL,PASS,187,1.6,18,148,0,-4,time stop,384,1,clean
-2026-12-15 22:54,SNOWBALL / SOL,WATCH,22,1.8,17,20,1,-4,time stop,35,1,clean
-2026-12-16 00:09,APE / SOL,PASS,165,1.8,7,95,0,-4,time stop,384,1,clean
-2026-12-16 08:01,shrektus / SOL,PASS,82,3.0,12,80,0,-47,stop 90s,111,0,clean
-2026-12-16 08:01,ANTHRAX / SOL,PASS,42,2.4,11,14,0,-21,time stop,47,0,clean
-2026-12-16 09:01,Calla / SOL,PASS,118,2.5,11,185,0,-4,time stop,409,3,clean
-2026-12-16 12:01,Vyral / SOL,PASS,33,1.7,17,35,0,-21,time stop,50,0,not checked
-2026-12-16 15:16,dollar / USDC,PASS,59,2.0,19,-9,0,-8,time stop,4185,0,not checked
-2026-12-16 15:51,Inu / SOL,PASS,106,2.8,4,69,0,-62,stop 15s,89,1,clean
-2026-12-16 16:46,PUMPMEN / SOL,PASS,202,1.5,5,108,0,-4,time stop,372,3,clean
-2026-12-16 17:16,DTC / DJT,PASS,29,3.9,24,4,0,-10,time stop,1230,0,clean
-2026-12-16 17:46,Apollo / SOL,PASS,166,1.8,6,26,0,-4,time stop,390,1,clean
-2026-12-16 18:24,BOTTOM / SOL,PASS,28,2.0,23,-15,207,189,3x 150s,32,0,not checked
-2026-12-16 19:16,vibeANT / ANT,WATCH,18,2.6,17,10,0,-12,time stop,26,0,not checked
-2026-12-16 21:01,Raven / AMZNx,PASS,30,2.6,13,10,0,-10,time stop,14,0,clean
-2026-12-16 21:46,Zoolander / SOL,WATCH,21,1.7,21,9,0,-19,time stop,38,0,clean
-2026-12-16 23:16,420 / SOL,WATCH,24,1.7,15,0,0,-4,time stop,383,3,clean
-2026-12-16 23:40,MEMEMAN / stonks,PASS,32,2.7,7,48,76,-50,stop 195s,7550995,0,clean
-2026-12-17 04:33,ORDYNALS / SOL,PASS,108,2.8,11,296,0,-4,time stop,385,1,clean
-2026-12-17 04:33,DICE / WBTC,WATCH,18,2.0,17,-10,179,68,time stop,0,0,not checked
-2026-12-17 05:21,NEMO / NVDAx,PASS,109,2.8,14,165,0,-74,stop 15s,162,0,clean
-2026-12-17 07:30,One / 1nu,PASS,51,2.3,14,85,15,-16,time stop,63338250,0,not checked
-2026-12-17 11:56,ONION / SOL,INSIDER,42,2.0,23,19,10,-62,stop 300s,68,5,5/10 fresh wallets
-2026-12-17 12:16,POICHONK / NVDAx,WATCH,20,1.9,21,-0,0,-14,time stop,26,0,not checked
-2026-12-17 13:21,GROKIT / SOL,INSIDER,47,2.0,26,-1,0,-55,stop 15s,59,5,5/10 fresh wallets
-2026-12-17 16:16,wif / SOL,PASS,179,1.7,3,34,0,-4,time stop,372,2,clean
-2026-12-17 16:33,danueila / SOL,PASS,165,1.8,4,277,0,-4,time stop,385,1,clean
-2026-12-17 20:46,SI / SOL,PASS,184,1.6,5,147,0,-4,time stop,371,1,clean
+time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pct,exit,mc_sol,fresh_early_buyers,insider_flags,trough_pct,price_moves,age_at_entry_s,cost_pct,pool,mint
+2026-12-14 21:41,seeders / SOL,PASS,70,2.3,11,2,0,-63,stop 135s,71,1,clean,,,,,,
+2026-12-15 05:55,SNOW / SOL,PASS,207,1.4,4,39,7,3,time stop,383,4,clean,,,,,,
+2026-12-15 17:10,NOAH / SOL,PASS,99,2.6,10,17,57,47,time stop,39,0,clean,,,,,,
+2026-12-15 18:31,PASSION / SOL,PASS,109,2.8,22,311,88,84,time stop,223,0,clean,,,,,,
+2026-12-15 18:31,VIBESCHOOL / SOL,PASS,187,1.6,18,148,0,-4,time stop,384,1,clean,,,,,,
+2026-12-15 22:54,SNOWBALL / SOL,WATCH,22,1.8,17,20,1,-4,time stop,35,1,clean,,,,,,
+2026-12-16 00:09,APE / SOL,PASS,165,1.8,7,95,0,-4,time stop,384,1,clean,,,,,,
+2026-12-16 08:01,shrektus / SOL,PASS,82,3.0,12,80,0,-47,stop 90s,111,0,clean,,,,,,
+2026-12-16 08:01,ANTHRAX / SOL,PASS,42,2.4,11,14,0,-21,time stop,47,0,clean,,,,,,
+2026-12-16 09:01,Calla / SOL,PASS,118,2.5,11,185,0,-4,time stop,409,3,clean,,,,,,
+2026-12-16 12:01,Vyral / SOL,PASS,33,1.7,17,35,0,-21,time stop,50,0,not checked,,,,,,
+2026-12-16 15:16,dollar / USDC,PASS,59,2.0,19,-9,0,-8,time stop,4185,0,not checked,,,,,,
+2026-12-16 15:51,Inu / SOL,PASS,106,2.8,4,69,0,-62,stop 15s,89,1,clean,,,,,,
+2026-12-16 16:46,PUMPMEN / SOL,PASS,202,1.5,5,108,0,-4,time stop,372,3,clean,,,,,,
+2026-12-16 17:16,DTC / DJT,PASS,29,3.9,24,4,0,-10,time stop,1230,0,clean,,,,,,
+2026-12-16 17:46,Apollo / SOL,PASS,166,1.8,6,26,0,-4,time stop,390,1,clean,,,,,,
+2026-12-16 18:24,BOTTOM / SOL,PASS,28,2.0,23,-15,207,189,3x 150s,32,0,not checked,,,,,,
+2026-12-16 19:16,vibeANT / ANT,WATCH,18,2.6,17,10,0,-12,time stop,26,0,not checked,,,,,,
+2026-12-16 21:01,Raven / AMZNx,PASS,30,2.6,13,10,0,-10,time stop,14,0,clean,,,,,,
+2026-12-16 21:46,Zoolander / SOL,WATCH,21,1.7,21,9,0,-19,time stop,38,0,clean,,,,,,
+2026-12-16 23:16,420 / SOL,WATCH,24,1.7,15,0,0,-4,time stop,383,3,clean,,,,,,
+2026-12-16 23:40,MEMEMAN / stonks,PASS,32,2.7,7,48,76,-50,stop 195s,7550995,0,clean,,,,,,
+2026-12-17 04:33,ORDYNALS / SOL,PASS,108,2.8,11,296,0,-4,time stop,385,1,clean,,,,,,
+2026-12-17 04:33,DICE / WBTC,WATCH,18,2.0,17,-10,179,68,time stop,0,0,not checked,,,,,,
+2026-12-17 05:21,NEMO / NVDAx,PASS,109,2.8,14,165,0,-74,stop 15s,162,0,clean,,,,,,
+2026-12-17 07:30,One / 1nu,PASS,51,2.3,14,85,15,-16,time stop,63338250,0,not checked,,,,,,
+2026-12-17 11:56,ONION / SOL,INSIDER,42,2.0,23,19,10,-62,stop 300s,68,5,5/10 fresh wallets,,,,,,
+2026-12-17 12:16,POICHONK / NVDAx,WATCH,20,1.9,21,-0,0,-14,time stop,26,0,not checked,,,,,,
+2026-12-17 13:21,GROKIT / SOL,INSIDER,47,2.0,26,-1,0,-55,stop 15s,59,5,5/10 fresh wallets,,,,,,
+2026-12-17 16:16,wif / SOL,PASS,179,1.7,3,34,0,-4,time stop,372,2,clean,,,,,,
+2026-12-17 16:33,danueila / SOL,PASS,165,1.8,4,277,0,-4,time stop,385,1,clean,,,,,,
+2026-12-17 20:46,SI / SOL,PASS,184,1.6,5,147,0,-4,time stop,371,1,clean,,,,,,
