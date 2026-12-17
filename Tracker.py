@@ -101,8 +101,11 @@ def curve_prices(addrs):
             if len(d) < 49:
                 continue
             vt, vs = struct.unpack_from("<2Q", d, 8)
-            if vt:
-                out[a] = (vs / vt, bool(d[48]))
+            complete = bool(d[48])
+            if complete:  # graduated: reserves are zeroed, so there is no curve price
+                out[a] = (None, True)
+            elif vt:
+                out[a] = (vs / vt, False)
     return out
 
 def age_secs(created):
