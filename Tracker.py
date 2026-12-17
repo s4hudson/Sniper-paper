@@ -12,11 +12,21 @@ SEED_BOTS = {
     "FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT",
     "8SvzHjy5FK9875uNEK5hbU1iszoDLSna6akxKt4LLb99",
 }
-STOP, TP1, TP2, COST = -35, 100, 200, 4
-HOLD_SECS, CHECK_SECS, EARLY_N = 600, 15, 10
+STOP, TP1, TP2 = -35, 100, 200
+# Round-trip cost in %: pump.fun fee ~1% each way + priority fee + slippage on thin curves.
+COST = 7
+# GeckoTerminal caches API responses ~30-60s, so polling faster than this mostly re-reads
+# the same price. Exits are therefore approximate (a real stop would fill worse).
+HOLD_SECS, CHECK_SECS, EARLY_N = 600, 20, 10
+WSOL = "So11111111111111111111111111111111111111112"
+# pump.fun tokens graduate to PumpSwap around ~380-410 SOL market cap. After that the
+# pump-fun pool stops trading and its price freezes, so a paper trade there measures nothing.
+MAX_ENTRY_MC_SOL = 300
 HEADER = ["time_utc", "token", "verdict", "buyers", "trades_per_buyer", "top_pct",
           "runup_pct", "peak_pct", "net_pct", "exit", "mc_sol",
-          "fresh_early_buyers", "insider_flags"]
+          "fresh_early_buyers", "insider_flags",
+          # added Dec 17 2026 (older rows are blank here)
+          "trough_pct", "price_moves", "age_at_entry_s", "cost_pct", "pool", "mint"]
 
 def notify(msg):
     print("NOTIFY:", msg)
@@ -36,12 +46,38 @@ def get(url, tries=4):
         return r.json()
     raise Exception("still rate limited")
 
-def pool_info(addr):
-    a = get(f"{BASE}/pools/{addr}")["data"]["attributes"]
+def _price_mc(a):
     price = float(a.get("base_token_price_usd") or 0)
     fdv = float(a.get("fdv_usd") or 0)
     sol = float(a.get("quote_token_price_usd") or 0)
     return price, (fdv / sol if sol else 0)
+
+def pool_info(addr):
+    return _price_mc(get(f"{BASE}/pools/{addr}")["data"]["attributes"])
+
+def prices_multi(addrs):
+    """One API call for up to 30 pools: {address: price_usd}."""
+    out = {}
+    for i in range(0, len(addrs), 30):
+        chunk = addrs[i:i + 30]
+        try:
+            for p in get(f"{BASE}/pools/multi/{','.join(chunk)}")["data"]:
+                out[p["attributes"]["address"]] = _price_mc(p["attributes"])[0]
+        except Exception as e:
+            print("  multi price failed, falling back:", e)
+            for a in chunk:
+                try:
+                    out[a] = pool_info(a)[0]
+                except Exception:
+                    pass
+    return out
+
+def age_secs(created):
+    try:
+        t = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        return int((datetime.now(timezone.utc) - t).total_seconds())
+    except Exception:
+        return ""
 
 # ---------- insider check (Helius) ----------
 def rpc(method, params):
@@ -138,21 +174,27 @@ bots |= SEED_BOTS
 if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
     notify("Tracker v5 online (test run). Insider check: " + ("ON" if HKEY else "OFF - no key"))
 
-seen, pools = set(), []
+seen, pools, skipped_quote = set(), [], 0
 for p in get(BASE + "/new_pools?page=1")["data"]:
     a = p["attributes"]
     if p["relationships"]["dex"]["data"]["id"] != "pump-fun" or a["address"] in seen:
         continue
     seen.add(a["address"])
+    quote = p["relationships"]["quote_token"]["data"]["id"].split("_", 1)[1]
+    if quote != WSOL:  # non-SOL pairs (USDC, xStocks...) gave nonsense mc and -14% avg
+        skipped_quote += 1
+        continue
     mint = p["relationships"]["base_token"]["data"]["id"].split("_", 1)[1]
-    pools.append((a["name"], a["address"], mint, float(a.get("base_token_price_usd") or 0)))
+    pools.append((a["name"], a["address"], mint, float(a.get("base_token_price_usd") or 0),
+                  a.get("pool_created_at") or ""))
+print("Skipped non-SOL pairs:", skipped_quote)
 pools = pools[:20]
 print("Tracking", len(pools), "tokens. Waiting 3 minutes...")
 time.sleep(180)
 
 bad_hits = defaultdict(set)
 positions = []
-for name, addr, mint, p0 in pools:
+for name, addr, mint, p0, created in pools:
     time.sleep(6)
     try:
         trades = get(f"{BASE}/pools/{addr}/trades")["data"]
@@ -217,12 +259,17 @@ for name, addr, mint, p0 in pools:
         print("  price failed:", e)
         continue
     run = (pe / p0 - 1) * 100 if p0 else 0
+    if mc >= MAX_ENTRY_MC_SOL:
+        print(f"  skip {name}: mc {mc:.0f} SOL, at or near graduation (price feed freezes)")
+        continue
     notify(f"{verdict}: {name} | {buyers} buyers | mc {mc:.0f} SOL | up {run:+.0f}% since listing "
            f"| insiders: {ins_text}. Paper trade started.")
     positions.append({"v": verdict, "name": name, "addr": addr, "entry": pe, "mc": mc,
                       "buyers": buyers, "per": per, "top": top, "run": run,
-                      "fresh": fresh_n, "ins": ins_text,
+                      "fresh": fresh_n, "ins": ins_text, "pool": addr, "mint": mint,
+                      "age": age_secs(created),
                       "left": 1.0, "real": 0.0, "done": False, "peak": 0.0,
+                      "trough": 0.0, "moves": 0, "prev": pe,
                       "last": 0.0, "exit": "time stop"})
 
 new_bots = {w for w, s in bad_hits.items() if len(s) >= 2} - bots
@@ -235,15 +282,18 @@ start = time.time()
 while positions and time.time() - start < HOLD_SECS and not all(p["done"] for p in positions):
     time.sleep(CHECK_SECS)
     el = int(time.time() - start)
-    for pos in positions:
-        if pos["done"]:
+    live = [pos for pos in positions if not pos["done"]]
+    px = prices_multi([pos["addr"] for pos in live])
+    for pos in live:
+        p = px.get(pos["addr"])
+        if not p:
             continue
-        try:
-            p, _ = pool_info(pos["addr"])
-        except Exception:
-            continue
+        if p != pos["prev"]:
+            pos["moves"] += 1
+            pos["prev"] = p
         chg = (p / pos["entry"] - 1) * 100 if pos["entry"] else 0
         pos["last"], pos["peak"] = chg, max(pos["peak"], chg)
+        pos["trough"] = min(pos["trough"], chg)
         if chg <= STOP:
             pos["real"] += pos["left"] * chg
             pos["left"], pos["done"], pos["exit"] = 0, True, f"stop {el}s"
@@ -267,9 +317,13 @@ with open("results.csv", "w", newline="") as f:
     for pos in positions:
         if not pos["done"]:
             pos["real"] += pos["left"] * pos["last"]
+            if pos["moves"] == 0:
+                pos["exit"] = "stale price"  # feed never moved: likely graduated; exclude from stats
         net = pos["real"] - COST
         w.writerow([datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), pos["name"],
                     pos["v"], pos["buyers"], f"{pos['per']:.1f}", f"{pos['top']:.0f}",
                     f"{pos['run']:.0f}", f"{pos['peak']:.0f}", f"{net:.0f}", pos["exit"],
-                    f"{pos['mc']:.0f}", pos["fresh"], pos["ins"]])
+                    f"{pos['mc']:.0f}", pos["fresh"], pos["ins"],
+                    f"{pos['trough']:.0f}", pos["moves"], pos["age"], COST,
+                    pos["pool"], pos["mint"]])
         notify(f"RESULT {pos['v']} {pos['name']}: net {net:+.0f}% | peak {pos['peak']:+.0f}% | {pos['exit']}")

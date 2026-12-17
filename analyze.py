@@ -1,0 +1,58 @@
+"""Summarize results.csv. Usage: python analyze.py [cost_pct]
+
+Rows that measure nothing are dropped before the stats:
+- stale: price never moved (pump.fun pool graduated to PumpSwap, feed froze)
+- non-SOL quote pairs (mc numbers are wrong for these)
+Older rows (before the Dec 17 2026 fix) were costed at 4%; every row is re-costed
+to the same cost so old and new trades compare fairly.
+"""
+import csv, sys, statistics as st
+
+COST = float(sys.argv[1]) if len(sys.argv) > 1 else 7.0
+
+def f(x, d=0.0):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return d
+
+rows = list(csv.DictReader(open("results.csv", newline="")))
+good, dropped = [], {"stale": 0, "non-SOL": 0}
+for r in rows:
+    old_cost = f(r.get("cost_pct"), 4.0) if r.get("cost_pct") else 4.0
+    r["net"] = f(r["net_pct"]) + old_cost - COST
+    stale = r["exit"] == "stale price" or (
+        not r.get("price_moves") and f(r["peak_pct"]) == 0 and f(r["net_pct"]) == -old_cost)
+    if not r["token"].endswith("/ SOL"):
+        dropped["non-SOL"] += 1
+    elif stale:
+        dropped["stale"] += 1
+    else:
+        good.append(r)
+
+def line(name, rs):
+    n = [r["net"] for r in rs]
+    if not n:
+        return f"{name:<22} n=0"
+    no_best = sorted(n)[:-1]
+    return (f"{name:<22} n={len(n):<3} win={sum(x > 0 for x in n):<2} "
+            f"mean={st.mean(n):+6.1f}%  median={st.median(n):+6.1f}%  "
+            f"mean w/o best={st.mean(no_best) if no_best else 0:+6.1f}%  "
+            f"best={max(n):+.0f}% worst={min(n):+.0f}%")
+
+print(f"{len(rows)} rows, cost {COST}% round trip. Dropped: {dropped}")
+print(line("usable", good))
+for v in ("PASS", "WATCH", "INSIDER"):
+    print(line("  " + v, [r for r in good if r["verdict"] == v]))
+print(line("  mc < 60 SOL", [r for r in good if f(r["mc_sol"]) < 60]))
+print(line("  mc 60-300 SOL", [r for r in good if 60 <= f(r["mc_sol"]) < 300]))
+print(line("  runup < 50% at entry", [r for r in good if f(r["runup_pct"]) < 50]))
+print(line("  runup >= 50% at entry", [r for r in good if f(r["runup_pct"]) >= 50]))
+print(line("  buyers >= 100", [r for r in good if f(r["buyers"]) >= 100]))
+print(line("  buyers < 100", [r for r in good if f(r["buyers"]) < 100]))
+stops = [r for r in good if r["exit"].startswith("stop")]
+if stops:
+    print(f"Stop exits: {len(stops)}, avg net {st.mean(r['net'] for r in stops):+.0f}% "
+          f"(stop is -35%; the gap is slippage from slow price data)")
+print("\nGo-live bar (suggested): 100+ usable trades, mean > +10% after cost, "
+      "and mean w/o best still > 0.")
