@@ -33,7 +33,7 @@ POLL_SECS = int(os.environ.get("POLL_SECS", "30"))
 KEY = os.environ.get("PUMP_API_KEY", "")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
-NTFY = os.environ.get("NTFY_TOPIC", "")          # fallback if Telegram fails
+NTFY = os.environ.get("NTFY_TOPIC", "")          # phone alerts (also the fallback if Telegram fails)
 RPC = "https://mainnet.helius-rpc.com/?api-key=" + os.environ.get("HELIUS_KEY", "")
 RUN_MINUTES = float(os.environ.get("RUN_MINUTES", "55"))
 STATE = "callout_state.json"
@@ -152,7 +152,14 @@ def notify(html, plain=None):
             time.sleep(2 ** i)
     if NTFY:
         try:
-            requests.post("https://ntfy.sh/" + NTFY, data=(plain or re.sub("<[^>]+>", "", html)).encode(), timeout=10)
+            text = plain or re.sub("<[^>]+>", "", html).replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+            title, _, body = text.partition("\n")
+            m = re.search(r"https://pump\.fun/coin/\w+", html)
+            hdr = {"Title": title[:120].encode("utf-8"), "Tags": "rotating_light"}
+            if m:
+                hdr["Click"] = m.group(0)  # tapping the alert opens the coin on pump.fun
+            r = requests.post("https://ntfy.sh/" + NTFY, data=(body or title).encode("utf-8"), headers=hdr, timeout=10)
+            r.raise_for_status()
             return True
         except requests.RequestException as e:
             log("ntfy_error", err=type(e).__name__)

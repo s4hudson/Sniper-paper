@@ -39,7 +39,7 @@ jobs:
           HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOPIC: ${{ secrets.CALLOUT_NTFY_TOPIC }}   # own topic, separate from the sniper bot's
           TEST_ALERT: ${{ inputs.test_alert && '1' || '' }}
           RUN_MINUTES: "55"
       - name: Save dedupe state

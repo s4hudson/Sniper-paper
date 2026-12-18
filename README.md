@@ -10,4 +10,4 @@ when `PUMP_API_KEY` is set, holds the official callout stream (Developer API) on
 (`.github/workflows/callout-watch.yml`), filters by caller track record or crowd size, runs on-chain
 rug checks through Helius, and sends Telegram alerts (ntfy fallback). Research alerts only: it never trades.
 Filter rules are at the top of the script. Secrets: PUMP_API_KEY, HELIUS_KEY, TELEGRAM_BOT_TOKEN,
-TELEGRAM_CHAT_ID (PUMP_API_KEY and NTFY_TOPIC optional). Test: Actions > callout-watch > Run workflow > test_alert.
+TELEGRAM_CHAT_ID, or just CALLOUT_NTFY_TOPIC for ntfy alerts (PUMP_API_KEY optional). Test: Actions > callout-watch > Run workflow > test_alert.
