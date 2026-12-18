@@ -17,6 +17,7 @@ Filters (fixed rules; change here, never loosen to get more alerts):
   Rug (hard fail): mint authority set, freeze authority set, top-10 wallets > 30%, any wallet > 10%;
                    free mode also: bundlers > 20%, dev > 5%, snipers > 10%
   Mover (free mode): on the 5m Movers board with >= +50% in 5m, >= 150 buyers, buy/sell volume >= 1.1
+  Risk score 0-5 (top10 > 20%, a wallet > 5%, MC < $30K, single caller, no pump.fun stats): > 3 not sent
   Free-mode caller record: own tally of each caller's peak multiple per call (calls older than 1h),
   same thresholds as the leaderboard. Until a caller has 5 scored calls only the crowd/mover rules fire.
 """
@@ -43,6 +44,7 @@ MC_MIN, MC_MAX = 15_000, 1_000_000
 TOP10_MAX, ONE_WALLET_MAX = 30.0, 10.0
 PF_MAX = dict(bundler_share_bps=20, dev_share_bps=5, sniper_share_bps=10, top10_share_bps=30)
 MOVER_CH5M, MOVER_BUYERS, MOVER_BS = 50, 150, 1.1
+MAX_RISK = 3                  # alerts scoring 4-5 on the risk score are logged, not sent
 STALE_MINUTES = 15            # no callouts for this long -> warn once
 FAIL_ALERT_AFTER = 5          # consecutive failures before a failure alert
 SYSTEM = "11111111111111111111111111111111"
@@ -317,7 +319,8 @@ def handle(c, st, callers, live=True):
     if fails:
         log("reject", mint=mint, why="rug", fails=fails)
         return
-    send_alert(c, pos, co, cq, n_callers, facts, mc, prev)
+    if not send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
+        return
     st["alerted"][mint] = {"mc": mc, "ts": now(), "sym": c.get("symbol")}
     save_state(st)
 
@@ -329,6 +332,9 @@ def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
     x = pos.get("xUsername")
     risk = sum([facts["top10"] > 20, facts["biggest"] > 5, mc < 30_000, n_callers < 2,
                 bool(facts.get("no_pf_stats"))])  # 0 best .. 5 worst
+    if risk > MAX_RISK:
+        log("reject", mint=mint, why="risk", risk=risk)
+        return False
     lines = [
         f"<b>{esc(c.get('coinName'))} (${sym})</b>" + (" - MC doubled since last alert" if prev else ""),
         f"<code>{mint}</code>",
@@ -346,6 +352,7 @@ def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
     ]
     ok = notify("\n".join(lines))
     log("alert", mint=mint, sym=c.get("symbol"), delivered=ok, risk=risk)
+    return True
 
 
 def callout_age(c):
@@ -468,6 +475,9 @@ def movers(st):
             continue
         n = len({u for _, u in crowd.get(mint, ())})
         risk = sum([facts["top10"] > 20, facts["biggest"] > 5, mc < 30_000, n < 2])
+        if risk > MAX_RISK:
+            log("reject", mint=mint, why="risk", risk=risk)
+            continue
         lines = [
             f"<b>{esc(x.get('name'))} (${esc(x.get('symbol'))})</b> - 5m MOVER" + (" - MC doubled since last alert" if prev else ""),
             f"<code>{mint}</code>",
