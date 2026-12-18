@@ -5,8 +5,9 @@ re-costs every row at 7% round trip).
 
 
 ## callout-watch
-`callout_watch.py` holds pump.fun's official callout stream (Developer API) on GitHub Actions
+`callout_watch.py` runs in free mode (polls pump.fun's public callouts feed and 5m Movers board) or,
+when `PUMP_API_KEY` is set, holds the official callout stream (Developer API) on GitHub Actions
 (`.github/workflows/callout-watch.yml`), filters by caller track record or crowd size, runs on-chain
 rug checks through Helius, and sends Telegram alerts (ntfy fallback). Research alerts only: it never trades.
 Filter rules are at the top of the script. Secrets: PUMP_API_KEY, HELIUS_KEY, TELEGRAM_BOT_TOKEN,
-TELEGRAM_CHAT_ID (NTFY_TOPIC optional). Test: Actions > callout-watch > Run workflow > test_alert.
+TELEGRAM_CHAT_ID (PUMP_API_KEY and NTFY_TOPIC optional). Test: Actions > callout-watch > Run workflow > test_alert.

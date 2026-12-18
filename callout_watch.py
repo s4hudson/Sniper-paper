@@ -1,7 +1,11 @@
 """pump.fun callout watch -> Telegram alerts. Research alerts only: never trades, signs or holds keys.
 
-Data: official pump.fun Developer API (https://docs.pump.fun), callout stream (SSE) + callout leaderboard.
-Rug checks: on-chain through Helius RPC (mint/freeze authority, holder concentration).
+Data source (picked automatically):
+  PUMP_API_KEY set -> official Developer API (https://docs.pump.fun): callout stream (SSE) + leaderboard.
+  no key           -> free mode: polls pump.fun's public site feed (read-only, no login) every POLL_SECS,
+                      plus the 5m Movers board, and builds its own caller track record over time.
+Rug checks: on-chain through Helius RPC (mint/freeze authority, holder concentration); in free mode
+also pump.fun's bundler / dev / sniper / top-10 shares.
 
 Pipeline per callout: Solana only -> valid mint -> new callout id -> caller or crowd filter
 -> market cap band -> on-chain rug checks -> one alert per coin (again only if MC doubles).
@@ -10,7 +14,11 @@ Filters (fixed rules; change here, never loosen to get more alerts):
   Caller quality (leaderboard, last 30 days): >= 5 scored calls, >= 25% hit 2x, median peak >= 1.3x
   Crowd: >= 5 distinct callers on the coin within 30 min (lets unknown-but-swarmed coins through)
   Market cap: $15K - $1M at callout
-  Rug (hard fail): mint authority set, freeze authority set, top-10 wallets > 30%, any wallet > 10%
+  Rug (hard fail): mint authority set, freeze authority set, top-10 wallets > 30%, any wallet > 10%;
+                   free mode also: bundlers > 20%, dev > 5%, snipers > 10%
+  Mover (free mode): on the 5m Movers board with >= +50% in 5m, >= 150 buyers, buy/sell volume >= 1.1
+  Free-mode caller record: own tally of each caller's peak multiple per call (calls older than 1h),
+  same thresholds as the leaderboard. Until a caller has 5 scored calls only the crowd/mover rules fire.
 """
 import json, os, re, sys, time, random
 from collections import defaultdict, deque
@@ -18,6 +26,9 @@ from datetime import datetime, timezone
 import requests
 
 API = "https://api.pump.fun/v1"
+FREE = "https://frontend-api-v3.pump.fun"
+SOL_CHAIN = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+POLL_SECS = int(os.environ.get("POLL_SECS", "30"))
 KEY = os.environ.get("PUMP_API_KEY", "")
 TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TG_CHAT = os.environ.get("TELEGRAM_CHAT_ID", "")
@@ -30,13 +41,21 @@ CALLER_MIN_CALLS, CALLER_MIN_2X, CALLER_MIN_MEDIAN = 5, 25.0, 1.3
 CROWD_CALLERS, CROWD_MINUTES = 5, 30
 MC_MIN, MC_MAX = 15_000, 1_000_000
 TOP10_MAX, ONE_WALLET_MAX = 30.0, 10.0
+PF_MAX = dict(bundler_share_bps=20, dev_share_bps=5, sniper_share_bps=10, top10_share_bps=30)
+MOVER_CH5M, MOVER_BUYERS, MOVER_BS = 50, 150, 1.1
 STALE_MINUTES = 15            # no callouts for this long -> warn once
 FAIL_ALERT_AFTER = 5          # consecutive failures before a failure alert
 SYSTEM = "11111111111111111111111111111111"
 MINT_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 
 S = requests.Session()
-S.headers.update({"Authorization": "Bearer " + KEY, "accept": "application/json"})
+S.headers.update({"accept": "application/json"})
+if KEY:
+    S.headers["Authorization"] = "Bearer " + KEY
+else:  # free mode: identify as an ordinary browser visit to pump.fun; no auth, nothing bypassed
+    S.headers.update({"origin": "https://pump.fun", "referer": "https://pump.fun/",
+                      "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                                    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"})
 
 
 def log(event, **kw):
@@ -58,6 +77,7 @@ def load_state():
     st.setdefault("alerted", {})         # mint -> {mc, t, sym}
     st.setdefault("fails", 0)
     st.setdefault("heartbeat_day", "")
+    st.setdefault("calls", {})           # free mode caller record: userId -> {mint: [ts, peak_multiple]}
     return st
 
 
@@ -65,6 +85,9 @@ def save_state(st):
     st["seen"] = st["seen"][-5000:]
     cutoff = now() - 7 * 86400
     st["alerted"] = {m: v for m, v in st["alerted"].items() if v.get("ts", now()) > cutoff}
+    month = now() - 30 * 86400
+    st["calls"] = {u: kept for u, c in st["calls"].items()
+                   if (kept := {m: v for m, v in c.items() if v[0] > month})}
     tmp = STATE + ".tmp"
     json.dump(st, open(tmp, "w"), separators=(",", ":"))
     os.replace(tmp, STATE)
@@ -133,10 +156,20 @@ def esc(s):
 # ---------- filters ----------
 class Callers:
     """Caller-quality stats from the official callout leaderboard, refreshed hourly."""
-    def __init__(self):
-        self.by_user, self.loaded = {}, 0
+    def __init__(self, st=None):
+        self.by_user, self.loaded, self.st = {}, 0, st
+
+    def record(self, uid, mint, mult):
+        """Free mode: keep the best peak multiple seen for each (caller, coin)."""
+        if not uid or mult is None:
+            return
+        c = self.st["calls"].setdefault(uid, {})
+        prev = c.get(mint)
+        c[mint] = [prev[0] if prev else now(), max(mult, prev[1] if prev else 0)]
 
     def refresh(self):
+        if not KEY:
+            return
         if now() - self.loaded < 3600:
             return
         j = call("GET", API + "/callout-leaderboard?period=1m")
@@ -146,7 +179,16 @@ class Callers:
         log("leaderboard", callers=len(self.by_user))
 
     def quality(self, uid):
-        r = self.by_user.get(uid)
+        if not KEY:
+            scored = [v[1] for v in self.st["calls"].get(uid, {}).values() if v[0] < now() - 3600]
+            if not scored:
+                return None
+            scored.sort()
+            r = {"calloutsWithMultiple": len(scored),
+                 "twoXPercent": round(100 * sum(m >= 2 for m in scored) / len(scored)),
+                 "medianMultiple": round(scored[len(scored) // 2], 2), "own": True}
+        else:
+            r = self.by_user.get(uid)
         if not r:
             return None
         ok = ((r.get("calloutsWithMultiple") or 0) >= CALLER_MIN_CALLS
@@ -155,9 +197,33 @@ class Callers:
         return ok, r
 
 
-def rug_check(mint):
-    """Hard on-chain checks. Returns (fails, facts). Raises on RPC failure (caller retries later)."""
+_coin_cache = {}
+
+
+def pf_coin(mint):
+    hit = _coin_cache.get(mint)
+    if hit and now() - hit[0] < 120:
+        return hit[1]
+    x = call("GET", f"{FREE}/coins-v3/{mint}?includeLiveStreamInfo=false")
+    _coin_cache[mint] = (now(), x)
+    return x
+
+
+def pf_fails(x):
+    return [f"{k.split('_')[0]} {(x.get(k) or 0) / 100:.0f}%" for k, lim in PF_MAX.items()
+            if (x.get(k) or 0) / 100 > lim]
+
+
+def rug_check(mint, coin=None):
+    """Hard checks. Returns (fails, facts). Raises on RPC failure (caller retries later)."""
     fails, facts = [], {}
+    if not KEY:
+        coin = coin or pf_coin(mint)
+        fails += pf_fails(coin)
+        facts.update(bundle=(coin.get("bundler_share_bps") or 0) / 100, dev=(coin.get("dev_share_bps") or 0) / 100,
+                     snipers=(coin.get("sniper_share_bps") or 0) / 100)
+        if fails:
+            return fails, facts
     info = rpc("getAccountInfo", [mint, {"encoding": "jsonParsed"}])["value"]
     p = info["data"]["parsed"]["info"]
     if p.get("mintAuthority"):
@@ -191,6 +257,8 @@ def handle(c, st, callers, live=True):
     co = pos.get("callout") or {}
     cid = co.get("calloutId") or f"{c.get('coinMint')}:{pos.get('userId')}"
     if cid in st["seen"]:
+        if not KEY:  # free feed repeats items; keep the caller record's peak multiple fresh
+            callers.record(pos.get("userId"), c.get("coinMint"), co.get("maxMultiplier"))
         return
     st["seen"].append(cid)
     if (c.get("chain") or "").lower() != "solana":
@@ -200,6 +268,8 @@ def handle(c, st, callers, live=True):
         log("bad_mint", callout=cid, mint=mint[:60])
         return
     uid = pos.get("userId")
+    if not KEY:
+        callers.record(uid, mint, co.get("maxMultiplier") or co.get("multiple"))
     q = crowd[mint]
     q.append((now(), uid))
     while q and q[0][0] < now() - CROWD_MINUTES * 60:
@@ -243,10 +313,11 @@ def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
         f"<b>{esc(c.get('coinName'))} (${sym})</b>" + (" - MC doubled since last alert" if prev else ""),
         f"<code>{mint}</code>",
         f"Caller: {caller}" + (f" (@{esc(x)})" if x else "") + (" - DEV" if co.get("authorIsDev") else ""),
-        (f"Caller 30d: {stats.get('calloutsWithMultiple')} calls, {stats.get('twoXPercent')}% hit 2x, "
+        (f"Caller 30d{' (own record)' if stats.get('own') else ''}: {stats.get('calloutsWithMultiple')} calls, {stats.get('twoXPercent')}% hit 2x, "
          f"median {stats.get('medianMultiple')}x" if stats else "Caller: not on leaderboard (crowd trigger)"),
         f"Callers on coin (30m): {n_callers} | MC ${mc / 1000:.0f}K",
-        f"Rug checks passed: no mint/freeze authority, top10 {facts['top10']}%, max wallet {facts['biggest']}%",
+        f"Rug checks passed: no mint/freeze authority, top10 {facts['top10']}%, max wallet {facts['biggest']}%"
+        + (f", bundlers {facts['bundle']:.0f}%, dev {facts['dev']:.0f}%, snipers {facts['snipers']:.0f}%" if "bundle" in facts else ""),
         f"Risk score: {risk}/4 (higher = riskier)",
         f"Thesis: {esc((co.get('thesis') or '')[:160])}",
         f'<a href="https://pump.fun/coin/{mint}">pump.fun</a> | <a href="https://solscan.io/token/{mint}">Solscan</a>',
@@ -256,17 +327,20 @@ def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
     log("alert", mint=mint, sym=c.get("symbol"), delivered=ok, risk=risk)
 
 
+def callout_age(c):
+    ts = ((c.get("position") or {}).get("callout") or {}).get("calloutTimestamp") or ""
+    try:
+        return now() - datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 1e9
+
+
 def backfill(st, callers):
-    j = call("GET", API + "/home-feed/new")
+    j = call("GET", API + "/home-feed/new")  # official mode only
     items = j.get("coins", []) if isinstance(j, dict) else j
     for c in items:
         # anything newer than 5 min is treated as live so a restart doesn't drop alerts
-        ts = (c.get("position") or {}).get("callout", {}).get("calloutTimestamp") or ""
-        try:
-            age = now() - datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
-        except ValueError:
-            age = 1e9
-        handle(c, st, callers, live=age < 300)
+        handle(c, st, callers, live=callout_age(c) < 300)
     log("backfill", items=len(items))
 
 
@@ -336,14 +410,96 @@ def stream(st, callers, end):
         time.sleep(2)  # server sends retry: 2000
 
 
+def movers(st):
+    """Free mode: 5m Movers board -> mover alerts (same holder + rug checks)."""
+    board = call("GET", f"{FREE}/coins/boards/movers?window=5m&limit=50&offset=0&chains=" + requests.utils.quote(SOL_CHAIN))
+    coins = [x for x in board.get("coins", []) if x.get("chain_id") == SOL_CHAIN
+             and MC_MIN <= (x.get("usd_market_cap") or 0) <= MC_MAX and not pf_fails(x)]
+    if not coins:
+        return
+    act = call("POST", f"{FREE}/coins/market-activity/batch", json={"addresses": [x["mint"] for x in coins],
+               "intervals": ["5m", "1h"], "metrics": ["priceChangePercent", "numBuyers", "numSellers",
+                                                      "buyVolumeUSD", "sellVolumeUSD"]})
+    for x in coins:
+        a5 = (act.get(x["mint"]) or {}).get("5m") or {}
+        a1 = (act.get(x["mint"]) or {}).get("1h") or {}
+        bs = (a5.get("buyVolumeUSD") or 0) / a5["sellVolumeUSD"] if a5.get("sellVolumeUSD") else 0
+        if not ((a5.get("priceChangePercent") or 0) >= MOVER_CH5M and (a5.get("numBuyers") or 0) >= MOVER_BUYERS
+                and bs >= MOVER_BS):
+            continue
+        mint, mc = x["mint"], x["usd_market_cap"]
+        prev = st["alerted"].get(mint)
+        if prev and mc < 2 * prev["mc"]:
+            continue
+        try:
+            fails, facts = rug_check(mint, x)
+        except Exception as e:
+            log("rug_check_error", mint=mint, err=repr(e)[:150])
+            continue
+        if fails:
+            log("reject", mint=mint, why="rug", fails=fails)
+            continue
+        n = len({u for _, u in crowd.get(mint, ())})
+        risk = sum([facts["top10"] > 20, facts["biggest"] > 5, mc < 30_000, n < 2])
+        lines = [
+            f"<b>{esc(x.get('name'))} (${esc(x.get('symbol'))})</b> - 5m MOVER" + (" - MC doubled since last alert" if prev else ""),
+            f"<code>{mint}</code>",
+            f"5m {a5.get('priceChangePercent', 0):+.0f}% | 1h {a1.get('priceChangePercent') or 0:+.0f}% | "
+            f"buyers/sellers {a5.get('numBuyers')}/{a5.get('numSellers')} | buy/sell vol {bs:.2f}",
+            f"MC ${mc / 1000:.0f}K (ATH ${(x.get('ath_market_cap') or 0) / 1000:.0f}K) | holders {x.get('holder_count')} | callers (30m) {n}",
+            f"Rug checks passed: no mint/freeze authority, top10 {facts['top10']}%, max wallet {facts['biggest']}%, "
+            f"bundlers {facts['bundle']:.0f}%, dev {facts['dev']:.0f}%, snipers {facts['snipers']:.0f}%",
+            f"Risk score: {risk}/4 (higher = riskier)",
+            f'<a href="https://pump.fun/coin/{mint}">pump.fun</a> | <a href="https://solscan.io/token/{mint}">Solscan</a>',
+            f"Detected {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC. Lead only, not a trade signal.",
+        ]
+        ok = notify("\n".join(lines))
+        log("alert", kind="mover", mint=mint, sym=x.get("symbol"), delivered=ok, risk=risk)
+        st["alerted"][mint] = {"mc": mc, "ts": now(), "sym": x.get("symbol")}
+        save_state(st)
+
+
+def poll_free(st, callers, end):
+    """Free mode: poll the public feed + movers board until `end`."""
+    last_new, stale_warned, tick = now(), False, 0
+    while now() < end:
+        t0 = now()
+        try:
+            feed = call("GET", f"{FREE}/home-feed?pageSize=150&chain=all&platform=WEB")
+            items = feed.get("coins", [])
+            before = len(st["seen"])
+            for c in reversed(items):  # oldest first, so crowd counts build in order
+                handle(c, st, callers, live=callout_age(c) < 600)  # older callouts only seed counts
+            if len(st["seen"]) > before:
+                last_new, stale_warned = now(), False
+            if tick % 2 == 0:
+                movers(st)
+            st["fails"] = 0
+            log("poll", items=len(items), new=len(st["seen"]) - before)
+        except Exception as e:
+            st["fails"] += 1
+            log("poll_error", err=repr(e)[:200], fails=st["fails"])
+            if st["fails"] == FAIL_ALERT_AFTER:
+                notify(f"pump.fun callout watch: {FAIL_ALERT_AFTER} failed polls in a row ({type(e).__name__}). "
+                       "The free feed may be blocked; still retrying.")
+        if now() - last_new > STALE_MINUTES * 60 and not stale_warned:
+            notify(f"pump.fun callout watch: no new callouts for {STALE_MINUTES} min (feed stale?)")
+            stale_warned = True
+        if tick % 10 == 0:
+            save_state(st)
+        tick += 1
+        time.sleep(max(1, POLL_SECS - (now() - t0)))
+
+
 def main():
     if os.environ.get("TEST_ALERT"):
         ok = notify("<b>pump.fun callout watch: test alert</b>\n<code>So11111111111111111111111111111111111111112</code>\n"
                     "If you can read this, phone alerts work.")
         log("test_alert", delivered=ok)
         sys.exit(0 if ok else 1)
-    missing = [n for n, v in (("PUMP_API_KEY", KEY), ("HELIUS_KEY", os.environ.get("HELIUS_KEY")),
-                              ("TELEGRAM_BOT_TOKEN", TG_TOKEN), ("TELEGRAM_CHAT_ID", TG_CHAT)) if not v]
+    missing = [] if os.environ.get("HELIUS_KEY") else ["HELIUS_KEY"]
+    if not ((TG_TOKEN and TG_CHAT) or NTFY):
+        missing.append("TELEGRAM_BOT_TOKEN+TELEGRAM_CHAT_ID (or NTFY_TOPIC)")
     if missing:
         log("missing_secrets", names=missing)
         sys.exit(1)
@@ -353,10 +509,14 @@ def main():
         notify(f"pump.fun callout watch running ({day}). Alerts in the last 24h: "
                f"{sum(1 for v in st['alerted'].values() if v.get('ts', 0) > now() - 86400)}")
         st["heartbeat_day"] = day
-    callers = Callers()
-    callers.refresh()
-    backfill(st, callers)
-    stream(st, callers, now() + RUN_MINUTES * 60)
+    callers = Callers(st)
+    log("start", mode="official" if KEY else "free")
+    if KEY:
+        callers.refresh()
+        backfill(st, callers)
+        stream(st, callers, now() + RUN_MINUTES * 60)
+    else:
+        poll_free(st, callers, now() + RUN_MINUTES * 60)
     save_state(st)
     log("run_end", alerted_total=len(st["alerted"]))
 
