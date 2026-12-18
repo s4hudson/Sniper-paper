@@ -34,3 +34,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-17 22:31,SHADOW / SOL,PASS,27,2.0,7,3,0,-16,time stop,33,0,clean,-9,2,318,7,Hu6hD4EFfBWhVkgp9Mzam4RAmLucUHrzX3SShuRwUjfY,7pw6YBpkHn1ZtoNjb8gW7RrmBUx8A5irkim4HHuRpump,chain
 2026-12-18 03:16,offboarding / SOL,PASS,37,4.7,24,-35,7,-0,time stop,30,1,clean,0,1,319,7,EmhoY9N8DE3bjRrnhi2QSVnX9LUqGx5MW3ALQ7PnfEtZ,54gH6oSLfbKZQtyNk3MXeKVHr55F7oe6gBMxmWCtpump,chain
 2026-12-18 09:16,MOG / SOL,PASS,88,3.0,4,-17,0,-30,time stop,36,0,not checked,-23,2,296,7,4B5K2hodvdTjBdvBfrSrFbsBVbzEkXFzwE2DPqi46SZv,DW727qmJXZeMw1BXwczqmdxfziShTU3GkNJ6dnpNpump,chain
+2026-12-18 12:46,Arlo / SOL,WATCH,21,2.6,21,-8,0,-8,time stop,34,2,clean,-1,1,264,7,94JNmtd7n1cxNrFuRq6CgsNLZwq6nhxPJSaEughDvizK,9pb7A5hQ3G5Bk7ZCnDqwW7sWKedsyP6Qnr82RTTLpump,chain
