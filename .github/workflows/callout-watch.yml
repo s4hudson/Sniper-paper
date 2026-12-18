@@ -5,6 +5,9 @@ name: callout-watch
 on:
   schedule:
     - cron: "7,37 * * * *"
+  push:
+    branches: [claude/project-thread-eru8qg]   # TEMP live test on the PR branch; removed before merge
+    paths: [callout_watch.py]
   workflow_dispatch:
     inputs:
       test_alert:
@@ -41,7 +44,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TEST_ALERT: ${{ inputs.test_alert && '1' || '' }}
-          RUN_MINUTES: "55"
+          RUN_MINUTES: ${{ github.event_name == 'push' && '5' || '55' }}
       - name: Save dedupe state
         if: always()
         uses: actions/cache/save@v4

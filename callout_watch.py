@@ -58,7 +58,7 @@ else:  # free mode: identify as an ordinary browser visit to pump.fun; no auth, 
                                     "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"})
 
 
-def log(event, **kw):
+def log(event, **kw):  # structured JSON lines (one per event) for the Actions log
     print(json.dumps({"t": datetime.now(timezone.utc).isoformat(timespec="seconds"), "event": event, **kw}), flush=True)
 
 
