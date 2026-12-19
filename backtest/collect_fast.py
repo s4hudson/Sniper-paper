@@ -29,6 +29,7 @@ RPS = float(os.environ.get("RPS", "9"))  # free plan: 10 requests/s
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "8"))
 VET_PAGES = int(os.environ.get("VET_PAGES", "20"))  # first 5 min of a busy coin
 BOTS = T.load_bots()
+CANDLE_MIN_BUYERS = int(os.environ.get("CANDLE_MIN_BUYERS", "15"))
 VET_SECS = 300
 lock = threading.Lock()
 stats = {"calls": 0, "429": 0, "launches": 0, "saved": 0, "errors": 0, "mb": 0.0}
@@ -236,17 +237,14 @@ def main():
             early = trades_from(txs, mint, curve)
             rec = {"sig": sig, "mint": mint, "t0": t0, "trades": early, "src": "helius-gtfa", "v": 2,
                    "complete": done, "until": vet_end}
-            # exits only for coins the rules would buy: 1-minute candles, one call
-            if done and len(early) >= 15:
-                tr = [{"attributes": {"kind": "buy" if x[1] == "b" else "sell", "volume_in_usd": x[2],
-                                      "tx_from_address": x[4], "block_timestamp": ""}}
-                      for x in early if x[0] / 1000 <= t0 + VET_SECS][-300:]
-                if T.vet(tr, BOTS)["verdict"] != "SKIP":
-                    cs = gt_candles(curve, t0)
-                    if cs is not None:
-                        rec["candles"], rec["until"] = cs, t0 + KEEP_SECS
-                        with lock:
-                            stats["candidates"] = stats.get("candidates", 0) + 1
+            # exit prices (1-minute candles, one call) for every coin with enough early buyers,
+            # so looser rule variants can be replayed too, not just the current rules
+            if done and len({x[4] for x in early if x[1] == "b" and x[0] / 1000 <= t0 + VET_SECS}) >= CANDLE_MIN_BUYERS:
+                cs = gt_candles(curve, t0)
+                if cs is not None:
+                    rec["candles"], rec["until"] = cs, t0 + KEEP_SECS
+                    with lock:
+                        stats["candidates"] = stats.get("candidates", 0) + 1
         except Exception as e:
             with lock:
                 stats["errors"] += 1

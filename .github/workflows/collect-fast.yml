@@ -48,3 +48,6 @@ jobs:
       - name: Replay on everything cached
         if: always()
         run: python -u backtest/replay.py
+      - name: Rule variants on everything cached
+        if: always()
+        run: python -u backtest/variants.py 15
