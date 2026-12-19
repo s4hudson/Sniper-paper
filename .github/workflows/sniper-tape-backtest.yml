@@ -1,8 +1,5 @@
 name: sniper-tape-backtest
 on:
-  push:
-    branches: [claude/project-thread-hwepkd]
-    paths: [backtest/sniper_tape_backtest.py, .github/workflows/sniper-tape-backtest.yml]
   workflow_dispatch:
     inputs:
       args:

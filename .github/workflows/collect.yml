@@ -1,8 +1,5 @@
 name: backtest-collect
 on:
-  push:
-    branches: [claude/project-thread-hwepkd]
-    paths: [backtest/collect.py, .github/workflows/collect.yml]
   workflow_dispatch:
     inputs:
       args:

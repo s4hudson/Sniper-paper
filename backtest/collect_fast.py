@@ -134,6 +134,7 @@ def main():
     have = C.seen_sigs()
     # list launches in parallel hour slices
     slices = [(lo + k * 3600, min(hi, lo + (k + 1) * 3600)) for k in range(int((hi - lo) // 3600) + 1)]
+    slices = [(a, b) for a, b in slices if int(b) - int(a) >= 1]  # an empty range is a 400
     with ThreadPoolExecutor(THREADS) as ex:
         allx = [x for part in ex.map(lambda s: launches(*s), slices) for x in part]
     todo = [x for x in allx if x[0] not in have]

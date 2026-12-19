@@ -1,8 +1,5 @@
 name: probe-gtfa
 on:
-  push:
-    branches: [claude/project-thread-hwepkd]
-    paths: [backtest/probe_gtfa.py, .github/workflows/probe.yml]
   workflow_dispatch:
 permissions:
   contents: read
