@@ -3,6 +3,8 @@ on:
   push:
     branches: [claude/project-thread-hwepkd]
     paths: [backtest/**, .github/workflows/survivor-backtest.yml]
+permissions:
+  contents: read
 jobs:
   run:
     runs-on: ubuntu-latest
