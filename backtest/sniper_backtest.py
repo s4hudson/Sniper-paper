@@ -21,6 +21,7 @@ bias, these are the biggest runners). Fills assume no latency slippage.
 """
 import csv, json, math, os, random, statistics as st, sys, time
 import requests
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import Tracker as T  # noqa: E402
@@ -38,6 +39,8 @@ counts_g = {}  # diagnostics: anchor use, SKIP flags
 MAX_SIG_PAGES = 10  # newest-first fallback: a curve with >10k txs since launch is skipped
 # Live runs enter ~255-419 s after launch (median ~300): GT indexing + WAIT_SECS + vetting.
 ENTRY_DELAY = 300
+RPC_THREADS = int(os.environ.get("RPC_THREADS", "10"))
+T_START = time.time()
 
 
 def log(*a):
@@ -276,7 +279,9 @@ def main():
                 counts["too busy"] = counts.get("too busy", 0) + 1; continue
             if len(es) < 15:  # fewer than 15 trades -> fewer than 15 buyers -> SKIP
                 counts["SKIP (few trades)"] = counts.get("SKIP (few trades)", 0) + 1; continue
-            trades = [tr for s in es[-300:] for tr in [trade_from_tx(get_tx(s["signature"]), mint, curve)] if tr]
+            with ThreadPoolExecutor(RPC_THREADS) as ex:  # one-by-one fetches made runs take hours
+                txs = list(ex.map(lambda x: get_tx(x["signature"]), es[-300:]))
+            trades = [tr for t in txs if t for tr in [trade_from_tx(t, mint, curve)] if tr]
             v = T.vet(trades, bots)
             counts[v["verdict"]] = counts.get(v["verdict"], 0) + 1
             if v["verdict"] == "SKIP":
@@ -309,7 +314,7 @@ def main():
             counts["error"] = counts.get("error", 0) + 1
             log("error:", type(e).__name__, str(e)[:120])
         if i % 25 == 0:
-            log(f"{i}/{len(sample)} done | {counts} | trades {len(rows)} | calls {calls} | {counts_g}")
+            log(f"{i}/{len(sample)} done in {(time.time() - T_START) / 60:.1f} min | {counts} | trades {len(rows)} | calls {calls} | {counts_g}")
     log("FINAL counts:", counts, "| calls:", calls)
     log("diagnostics:", counts_g)
     seen = sum(counts.values())
