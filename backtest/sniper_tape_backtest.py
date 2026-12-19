@@ -30,6 +30,9 @@ CHAIN = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
 TAPE = "https://frontend-api-v3.pump.fun/trades/" + CHAIN + "/"
 K = 30e9 * 1.073e15
 ENTRY_DELAY = 300
+# Live vetting reads GeckoTerminal's trades at ~255-419 s of age (indexing delay + WAIT_SECS),
+# so it sees roughly the first ENTRY_DELAY seconds, not just WAIT_SECS.
+VET_SECS = float(os.environ.get("VET_SECS", "300"))
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "60"))
 THREADS = int(os.environ.get("THREADS", "3"))  # polite: one runner, a few requests at a time
 SHARD, NSHARDS = int(os.environ.get("SHARD", "0")), int(os.environ.get("NSHARDS", "1"))
@@ -142,7 +145,7 @@ def simulate(mint, t0, trs, bots):
         bump(counts, "too busy"); return None
     swaps = [x for x in trs if x.get("kind") == "swap" and x.get("venue") == "pump"
              and x["side"] in ("buy", "sell")]
-    early = [x for x in swaps if t0 <= x["blockTimeMs"] / 1000 <= t0 + T.WAIT_SECS]
+    early = [x for x in swaps if t0 <= x["blockTimeMs"] / 1000 <= t0 + VET_SECS]
     if len(early) < 15:
         bump(counts, "SKIP (few trades)"); return None
     v = T.vet([as_vet_trade(x) for x in early[-300:]], bots)

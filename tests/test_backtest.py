@@ -86,3 +86,22 @@ def test_replay_roundtrip(tmp_path, monkeypatch):
     R.main()
     rows = list(__import__("csv").DictReader(open(tmp_path / "replay_out.csv")))
     assert len(rows) == 1 and rows[0]["exit"].startswith("3x")
+
+
+def test_truncated_cache_is_read(tmp_path):
+    import gzip, json
+    import collect as C
+    raw = gzip.compress((json.dumps({"sig": "a", "mint": None}) + "\n" +
+                         json.dumps({"sig": "b", "mint": None}) + "\n").encode())
+    (tmp_path / "run-t.jsonl.gz").write_bytes(raw[:-12])  # cut off the gzip trailer
+    C.DATA = str(tmp_path)
+    assert "a" in C.seen_sigs()
+
+
+def test_fast_trades_from_curve_tx():
+    os.environ.setdefault("HELIUS_KEY", "test")
+    import collect_fast as F
+    tx = _tx("C", "M", "W", 3 * 10**9, int(3.5e9), 0, 1000)
+    tx["slot"] = 5
+    out = F.trades_from([tx], "M", "C")
+    assert out and out[0][1] == "b" and abs(out[0][2] - 0.5) < 1e-9 and out[0][4] == "W"

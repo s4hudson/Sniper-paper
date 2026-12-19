@@ -23,6 +23,16 @@ KEEP_SECS = TB.ENTRY_DELAY + T.HOLD_SECS + 120
 PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 
 
+def _lines(fh):
+    """Lines of a cache file; a run cut off mid-write leaves a truncated gzip, keep what's whole."""
+    try:
+        for line in fh:
+            if line.endswith("\n"):
+                yield line
+    except (EOFError, OSError):
+        return
+
+
 def curve_of(mint):
     from solders.pubkey import Pubkey
     return str(Pubkey.find_program_address([b"bonding-curve", bytes(Pubkey.from_string(mint))],
@@ -38,7 +48,7 @@ def seen_sigs():
     s = set()
     for f in glob.glob(os.path.join(DATA, "*.jsonl.gz")):
         with gzip.open(f, "rt") as fh:
-            for line in fh:
+            for line in _lines(fh):
                 s.add(json.loads(line)["sig"])
     return s
 

@@ -18,6 +18,16 @@ if os.environ.get("ENTRY_DELAY"):
 DATA = os.environ.get("DATA_DIR", "data")
 
 
+def _lines(fh):
+    """Lines of a cache file; a run cut off mid-write leaves a truncated gzip, keep what's whole."""
+    try:
+        for line in fh:
+            if line.endswith("\n"):
+                yield line
+    except (EOFError, OSError):
+        return
+
+
 def expand(c):
     ms, side, sol, price, trader, blk, txi, evi = c
     return {"blockTimeMs": ms, "blockId": str(blk), "txIndex": txi, "eventIndex": evi, "kind": "swap",
@@ -30,7 +40,7 @@ def main():
     recs = {}
     for f in sorted(glob.glob(os.path.join(DATA, "*.jsonl.gz"))):
         with gzip.open(f, "rt") as fh:
-            for line in fh:
+            for line in _lines(fh):
                 r = json.loads(line)
                 recs[r["sig"]] = r
     bots = T.load_bots()
