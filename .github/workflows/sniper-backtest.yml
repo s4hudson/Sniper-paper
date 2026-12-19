@@ -1,0 +1,30 @@
+name: sniper-backtest
+on:
+  push:
+    branches: [claude/project-thread-hwepkd]
+    paths: [backtest/sniper_backtest.py, .github/workflows/sniper-backtest.yml]
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "hours_from hours_to sample"
+        default: "2 26 400"
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -u backtest/sniper_backtest.py ${{ inputs.args || '2 26 400' }}
+        env:
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sniper-backtest
+          path: backtest/sniper_out.csv

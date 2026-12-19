@@ -2,7 +2,7 @@ name: survivor-backtest
 on:
   push:
     branches: [claude/project-thread-hwepkd]
-    paths: [backtest/**, .github/workflows/survivor-backtest.yml]
+    paths: [backtest/survivor_backtest.py, .github/workflows/survivor-backtest.yml]
 permissions:
   contents: read
 jobs:
