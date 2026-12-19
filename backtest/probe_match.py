@@ -29,3 +29,4 @@ for r in random.sample(recs, 3):
     # also: does gtfa without status filter return the missing ones?
     res = F.gtfa(curve, t0 - 2, t0 + 305)
     print("  first page size", len(res.get("data") or []), "token", bool(res.get("paginationToken")))
+# rev 2

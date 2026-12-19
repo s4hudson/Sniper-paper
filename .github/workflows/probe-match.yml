@@ -1,5 +1,8 @@
 name: probe-match
 on:
+  push:
+    branches: [claude/project-thread-hwepkd]
+    paths: [backtest/probe_match.py]
   workflow_dispatch:
 permissions:
   contents: read
