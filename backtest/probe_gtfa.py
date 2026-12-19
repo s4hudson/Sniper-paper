@@ -9,7 +9,7 @@ for name, addr, details, win in (("creates", MINT_AUTH, "full", 600), ("all trad
                                  ("all trades sigs", GLOBAL, "signatures", 60)):
     body = {"jsonrpc": "2.0", "id": 1, "method": "getTransactionsForAddress",
             "params": [addr, {"transactionDetails": details, "sortOrder": "asc", "limit": 1000,
-                              "encoding": "json", "maxSupportedTransactionVersion": 0,
+                              "encoding": "json", "maxSupportedTransactionVersion": 1,
                               "filters": {"blockTime": {"gte": now - 7200 - win, "lt": now - 7200}}}]}
     t = time.time()
     r = requests.post(RPC, json=body, timeout=60)
@@ -24,3 +24,10 @@ for name, addr, details, win in (("creates", MINT_AUTH, "full", 600), ("all trad
     data = res.get("data", res) if isinstance(res, dict) else res
     print(f"{name}: http {r.status_code} {len(r.content)/1e6:.2f} MB in {dt:.1f}s, {len(data)} items in {win}s window, "
           f"keys {list(res)[:5] if isinstance(res, dict) else 'list'}")
+    if isinstance(res, dict) and data:
+        span = None
+        try:
+            span = data[-1].get("blockTime", 0) - data[0].get("blockTime", 0)
+        except Exception:
+            pass
+        print(f"   time span of these items: {span}s; paginationToken: {bool(res.get('paginationToken'))}")
