@@ -1,0 +1,17 @@
+name: probe-gtfa
+on:
+  push:
+    branches: [claude/project-thread-hwepkd]
+    paths: [backtest/probe_gtfa.py, .github/workflows/probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: pip install requests==2.34.2 && python -u backtest/probe_gtfa.py
+        env:
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
