@@ -32,8 +32,20 @@ for r in random.sample(recs, 8):
     got = F.trades_from(txs, mint, curve)
     tb = {x["trader"]["address"] for x in tape if x["side"] == "buy"}; hb = {x[4] for x in got if x[1] == "b"}
     tsol = sum(float(x["valueNative"]) for x in tape if x["side"] == "buy"); hsol = sum(x[2] for x in got if x[1] == "b")
+    ttx = collections.Counter(x["txId"] for x in tape); htx = collections.Counter(
+        t["transaction"]["signatures"][0] for t in txs for _ in F.trades_from([t], mint, curve))
+    diff = [(s[:12], ttx[s], htx.get(s, 0)) for s in ttx if ttx[s] != htx.get(s, 0)][:4]
+    print("  per-tx diffs (tape, rebuilt):", diff)
+    for s_, _, _ in diff[:1]:
+        t = next((t for t in txs if t["transaction"]["signatures"][0].startswith(s_)), None)
+        if t:
+            m = t["meta"]; ks = F.keys(t)
+            print("   tx keys", len(ks), "curve idx", ks.index(curve) if curve in ks else None,
+                  "dSOL", (m["postBalances"][ks.index(curve)] - m["preBalances"][ks.index(curve)]) if curve in ks else None,
+                  "pre", [(b.get("owner"), b["uiTokenAmount"].get("uiAmount")) for b in m.get("preTokenBalances") or [] if b["mint"] == mint],
+                  "post", [(b.get("owner"), b["uiTokenAmount"].get("uiAmount")) for b in m.get("postTokenBalances") or [] if b["mint"] == mint])
     print(f"  MATCH trades tape {len(tape)} rebuilt {len(got)} | buyers tape {len(tb)} rebuilt {len(hb)} overlap {len(tb & hb)} | buy SOL ratio {hsol / tsol if tsol else 0:.3f}")
     # also: does gtfa without status filter return the missing ones?
     res = F.gtfa(curve, t0 - 2, t0 + 305)
     print("  first page size", len(res.get("data") or []), "token", bool(res.get("paginationToken")))
-# rev 2
+# rev 3
