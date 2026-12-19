@@ -40,8 +40,6 @@ MAX_SIG_PAGES = 10  # newest-first fallback: a curve with >10k txs since launch 
 # Live runs enter ~255-419 s after launch (median ~300): GT indexing + WAIT_SECS + vetting.
 ENTRY_DELAY = 300
 RPC_THREADS = int(os.environ.get("RPC_THREADS", "10"))
-BATCH = int(os.environ.get("RPC_BATCH", "50"))
-BATCH_OK = BATCH > 1
 T_START = time.time()
 
 
@@ -85,35 +83,8 @@ def get_tx(sig):
 
 
 def get_txs(sigs):
-    """Fetch many transactions with JSON-RPC batches of BATCH (one HTTP request each).
-    Falls back to single parallel calls if the RPC refuses batches."""
-    global BATCH_OK
-    out = []
-    if BATCH_OK:
-        for k in range(0, len(sigs), BATCH):
-            body = [{"jsonrpc": "2.0", "id": n, "method": "getTransaction",
-                     "params": [sg, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1}]}
-                    for n, sg in enumerate(sigs[k:k + BATCH])]
-            for i in range(6):
-                calls["batch"] = calls.get("batch", 0) + 1
-                try:
-                    r = requests.post(RPC, json=body, timeout=60)
-                except requests.RequestException:
-                    time.sleep(2 * (i + 1)); continue
-                if r.status_code == 429 or r.status_code >= 500:
-                    calls["429"] = calls.get("429", 0) + 1
-                    time.sleep(3 * (i + 1)); continue
-                j = r.json()
-                if not isinstance(j, list):
-                    log("batch refused:", str(j)[:200]); BATCH_OK = False
-                    break
-                byid = {x.get("id"): x.get("result") for x in j}
-                out += [byid.get(n) for n in range(len(body))]
-                break
-            if not BATCH_OK:
-                break
-        else:
-            return out
+    """Fetch many transactions with parallel single calls. (JSON-RPC batches were tried:
+    Helius throttles them harder and a throttled batch came back empty.)"""
     with ThreadPoolExecutor(RPC_THREADS) as ex:
         return list(ex.map(get_tx, sigs))
 
