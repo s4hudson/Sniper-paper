@@ -7,13 +7,13 @@ on:
     inputs:
       args:
         description: "hours_from hours_to sample"
-        default: "2 26 2000"
+        default: "2 26 4000"
 permissions:
   contents: read
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -25,10 +25,12 @@ jobs:
           for x in "$A" "$B" "$C"; do [[ "$x" =~ ^[0-9.]+$ ]] || { echo "bad args"; exit 1; }; done
           python -u backtest/sniper_tape_backtest.py "$A" "$B" "$C"
         env:
-          ARGS: ${{ inputs.args || '2 26 2000' }}
+          ARGS: ${{ inputs.args || '2 26 4000' }}
           HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+      - if: always()
+        run: python -u backtest/sniper_tape_backtest.py --summarize backtest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: sniper-tape-backtest
-          path: backtest/sniper_tape_out.csv
+          path: backtest/tape_*

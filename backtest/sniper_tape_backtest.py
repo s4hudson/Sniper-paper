@@ -31,10 +31,11 @@ TAPE = "https://frontend-api-v3.pump.fun/trades/" + CHAIN + "/"
 K = 30e9 * 1.073e15
 ENTRY_DELAY = 300
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "60"))
-THREADS = int(os.environ.get("THREADS", "6"))
+THREADS = int(os.environ.get("THREADS", "3"))  # polite: one runner, a few requests at a time
+SHARD, NSHARDS = int(os.environ.get("SHARD", "0")), int(os.environ.get("NSHARDS", "1"))
 UA = {"User-Agent": "Mozilla/5.0 (sniper-paper backtest)", "accept": "application/json"}
 lock = threading.Lock()
-counts, calls = {}, {"rpc": 0, "tape": 0, "429": 0}
+counts, calls = {}, {"rpc": 0, "tape": 0, "rpc429": 0, "tape429": 0}
 
 
 def log(*a):
@@ -55,12 +56,16 @@ def rpc(method, params):
         except requests.RequestException:
             time.sleep(2 * (i + 1)); continue
         if r.status_code == 429 or r.status_code >= 500:
-            bump(calls, "429"); time.sleep(1.5 * (i + 1)); continue
+            bump(calls, "rpc429"); time.sleep(1.5 * (i + 1)); continue
         j = r.json()
         if "error" in j:
             raise Exception(f"{method}: {j['error']}")
         return j["result"]
     raise Exception(f"{method}: gave up")
+
+
+class CursorExpired(Exception):
+    """pump.fun cursors are signed and expire; seen after long 429 back-offs."""
 
 
 def tape_page(mint, cursor):
@@ -72,7 +77,9 @@ def tape_page(mint, cursor):
         except requests.RequestException:
             time.sleep(2 * (i + 1)); continue
         if r.status_code == 429 or r.status_code >= 500:
-            bump(calls, "429"); time.sleep(3 * (i + 1)); continue
+            bump(calls, "tape429"); time.sleep(3 * (i + 1)); continue
+        if r.status_code == 401 and cursor:
+            raise CursorExpired()
         if not r.ok:
             raise Exception(f"tape {r.status_code}: {r.text[:120]}")
         return r.json()
@@ -81,6 +88,15 @@ def tape_page(mint, cursor):
 
 def tape(mint, t0):
     """All trades of `mint` from launch onward, oldest first. None if too busy."""
+    for attempt in range(3):
+        try:
+            return _tape(mint, t0)
+        except CursorExpired:
+            bump(counts, "cursor expired (retried)")
+    raise Exception("tape: cursor kept expiring")
+
+
+def _tape(mint, t0):
     out, cursor = [], None
     for _ in range(MAX_PAGES):
         d = tape_page(mint, cursor)
@@ -183,9 +199,10 @@ def main():
             break
     log(f"{len(creates)} launches in window {h_from}-{h_to}h ago; sampling {sample}")
     random.seed(42)
-    picks = random.sample(creates, min(sample, len(creates)))
+    picks = random.sample(creates, min(sample, len(creates)))[SHARD::NSHARDS]
+    log(f"shard {SHARD + 1}/{NSHARDS}: {len(picks)} launches")
     bots = T.load_bots()
-    out = open("backtest/sniper_tape_out.csv", "w", newline="")
+    out = open(f"backtest/tape_{SHARD}.csv", "w", newline="")
     w, rows, done = None, [], [0]
 
     def work(sig):
@@ -214,6 +231,8 @@ def main():
     with ThreadPoolExecutor(THREADS) as ex:
         list(ex.map(work, picks))
     out.close()
+    import json
+    json.dump({"counts": counts, "calls": calls, "n": len(picks)}, open(f"backtest/tape_{SHARD}.json", "w"))
     log(f"FINAL in {(time.time() - t_start) / 60:.1f} min | counts {dict(sorted(counts.items()))} | calls {calls}")
     seen = len(picks)
     log(f"too busy: {counts.get('too busy', 0)}/{seen}; traded: {len(rows)}/{seen} "
@@ -233,5 +252,37 @@ def main():
         log(f"{name} exits: {ex_}")
 
 
+def summarize(folder):
+    """Merge shard outputs (tape_*.csv / tape_*.json) and print the combined result."""
+    import glob, json
+    rows, counts_all, n = [], {}, 0
+    for f in glob.glob(os.path.join(folder, "**", "tape_*.json"), recursive=True):
+        j = json.load(open(f)); n += j["n"]
+        for k, v in j["counts"].items():
+            counts_all[k] = counts_all.get(k, 0) + v
+    for f in glob.glob(os.path.join(folder, "**", "tape_*.csv"), recursive=True):
+        rows += list(csv.DictReader(open(f)))
+    log(f"launches {n} | traded {len(rows)} ({100 * len(rows) / max(n, 1):.2f}%) | {dict(sorted(counts_all.items()))}")
+    for name, sel in (("all", rows), ("PASS", [r for r in rows if r["verdict"] == "PASS"]),
+                      ("WATCH", [r for r in rows if r["verdict"] == "WATCH"])):
+        if not sel:
+            log(f"{name}: no trades"); continue
+        for key in ("net_flat", "net_fill"):
+            v = sorted(float(r[key]) for r in sel if r[key] not in ("", None))
+            if v:
+                log(f"{name} {key}: n={len(v)} wins={sum(x > 0 for x in v)} mean={st.mean(v):+.1f}% "
+                    f"median={st.median(v):+.1f}% mean w/o best={st.mean(v[:-1]) if len(v) > 1 else 0:+.1f}%")
+        ex_ = {}
+        for r in sel:
+            ex_[r["exit"].split()[0]] = ex_.get(r["exit"].split()[0], 0) + 1
+        log(f"{name} exits: {ex_}")
+    with open(os.path.join(folder, "sniper_tape_all.csv"), "w", newline="") as f:
+        if rows:
+            w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--summarize":
+        summarize(sys.argv[2])
+    else:
+        main()
