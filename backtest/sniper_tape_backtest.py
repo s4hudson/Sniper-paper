@@ -139,8 +139,25 @@ def launch(sig):
     return best[1], tx["blockTime"]
 
 
-def simulate(mint, t0, trs, bots):
-    """Returns a result row dict, or None (with a count) if the launch isn't traded."""
+def candle_path(candles, t_entry, hold):
+    """5-second-ish price reads from 1-minute candles [t, o, h, l, c] after entry: each
+    minute is walked open -> low -> high -> close (or open -> high -> low -> close when
+    it closed down), so a stop that a wick could hit is checked before a target."""
+    out = []
+    for t, o, h, l, c in sorted(x[:5] for x in candles):
+        if t + 60 <= t_entry or t > t_entry + hold:
+            continue
+        seq = (o, l, h, c) if c >= o else (o, h, l, c)
+        for k, p in enumerate(seq):
+            tt = t + 15 * k
+            if t_entry < tt <= t_entry + hold:
+                out.append((tt, float(p)))
+    return out
+
+
+def simulate(mint, t0, trs, bots, candles=None):
+    """Returns a result row dict, or None (with a count) if the launch isn't traded.
+    candles: optional 1-minute candles for the exits (busy coins whose full tape is too big)."""
     if trs is None:
         bump(counts, "too busy"); return None
     swaps = [x for x in trs if x.get("kind") == "swap" and x.get("venue") == "pump"
@@ -167,13 +184,19 @@ def simulate(mint, t0, trs, bots):
                          ins="not replayed", pool="", mint=mint, age=ENTRY_DELAY, src="chain",
                          t_entry=t_entry, risk="")
     T.fill_open(pos, reserves(e))
-    after = [x for x in swaps if t_entry < x["blockTimeMs"] / 1000 <= t_entry + T.HOLD_SECS]
+    if candles is not None:
+        path = candle_path(candles, t_entry, T.HOLD_SECS)
+        if not path:
+            bump(counts, "no candles after entry"); return None
+    else:
+        path = [(x["blockTimeMs"] / 1000, float(x["priceQuote"])) for x in swaps
+                if t_entry < x["blockTimeMs"] / 1000 <= t_entry + T.HOLD_SECS]
     k, p = 0, e
     t = t_entry
     while t < t_entry + T.HOLD_SECS and not pos["done"]:
         t += T.CHAIN_CHECK_SECS            # live bot reads the curve every 5 s
-        while k < len(after) and after[k]["blockTimeMs"] / 1000 <= t:
-            p = float(after[k]["priceQuote"]); k += 1
+        while k < len(path) and path[k][0] <= t:
+            p = path[k][1]; k += 1
         T.apply_price(pos, p, t, reserves(p))
     T.finish(pos, t_entry + T.HOLD_SECS)
     return dict(launch=time.strftime("%Y-%m-%d %H:%M", time.gmtime(t0)), mint=mint,

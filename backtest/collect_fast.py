@@ -27,6 +27,8 @@ BUDGET = float(os.environ.get("COLLECT_MINUTES", "9")) * 60
 THREADS = int(os.environ.get("THREADS", "10"))
 RPS = float(os.environ.get("RPS", "9"))  # free plan: 10 requests/s
 MAX_PAGES = int(os.environ.get("MAX_PAGES", "8"))
+VET_PAGES = int(os.environ.get("VET_PAGES", "20"))  # first 5 min of a busy coin
+BOTS = T.load_bots()
 VET_SECS = 300
 lock = threading.Lock()
 stats = {"calls": 0, "429": 0, "launches": 0, "saved": 0, "errors": 0, "mb": 0.0}
@@ -85,6 +87,31 @@ def pages(addr, gte, lt, max_pages=MAX_PAGES):
     return txs, False
 
 
+GT = "https://api.geckoterminal.com/api/v2/networks/solana/pools/"
+gt_lock = threading.Lock()
+
+
+def gt_candles(pool, t0):
+    """1-minute candles (price in SOL) covering launch .. launch + KEEP_SECS; None if absent.
+    GeckoTerminal's public API allows ~30 calls/min, so calls are serialized and paced."""
+    url = (f"{GT}{pool}/ohlcv/minute?aggregate=1&limit=30&currency=token&token=base"
+           f"&before_timestamp={int(t0 + KEEP_SECS + 60)}")
+    for i in range(5):
+        with gt_lock:
+            time.sleep(2.1)
+            try:
+                r = requests.get(url, headers={"accept": "application/json"}, timeout=20)
+            except requests.RequestException:
+                continue
+        if r.status_code == 429:
+            time.sleep(10 * (i + 1)); continue
+        if not r.ok:
+            return None
+        cs = (r.json().get("data") or {}).get("attributes", {}).get("ohlcv_list") or []
+        return [c[:5] for c in cs] or None
+    return None
+
+
 def keys(tx):
     return [k["pubkey"] if isinstance(k, dict) else k for k in tx["transaction"]["message"]["accountKeys"]]
 
@@ -140,13 +167,28 @@ def launches(lo, hi):
             return out
 
 
+def done_sigs():
+    """Launches already cached with complete data (incomplete ones are fetched again)."""
+    import glob
+    s = set()
+    for f in glob.glob(os.path.join(DATA, "*.jsonl.gz")):
+        with gzip.open(f, "rt") as fh:
+            for line in C._lines(fh):
+                r = json.loads(line)
+                if r.get("complete") is not False and not r.get("truncated"):
+                    s.add(r["sig"])
+                else:
+                    s.discard(r["sig"])
+    return s
+
+
 def main():
     h_from, h_to, sample = (float(sys.argv[1]) if len(sys.argv) > 1 else 2,
                             float(sys.argv[2]) if len(sys.argv) > 2 else 26,
                             int(sys.argv[3]) if len(sys.argv) > 3 else 100000)
     t_start = now = time.time()
     lo, hi = now - h_to * 3600, now - h_from * 3600
-    have = C.seen_sigs()
+    have = done_sigs()
     # list launches in parallel hour slices
     slices = [(lo + k * 3600, min(hi, lo + (k + 1) * 3600)) for k in range(int((hi - lo) // 3600) + 1)]
     slices = [(a, b) for a, b in slices if int(b) - int(a) >= 1]  # an empty range is a 400
@@ -167,15 +209,21 @@ def main():
         try:
             curve = C.curve_of(mint)
             vet_end = t0 + VET_SECS + 5
-            txs, done = pages(curve, t0 - 2, vet_end)
+            txs, done = pages(curve, t0 - 2, vet_end, VET_PAGES)
             early = trades_from(txs, mint, curve)
             rec = {"sig": sig, "mint": mint, "t0": t0, "trades": early, "src": "helius-gtfa",
                    "complete": done, "until": vet_end}
-            # exits are only needed for coins that could pass vetting (>= 15 distinct buyers)
-            if done and len({x[4] for x in early if x[1] == "b"}) >= 15:
-                more, done2 = pages(curve, vet_end, t0 + KEEP_SECS)
-                rec["trades"] = early + trades_from(more, mint, curve)
-                rec["complete"], rec["until"] = done2, t0 + KEEP_SECS
+            # exits only for coins the rules would buy: 1-minute candles, one call
+            if done and len(early) >= 15:
+                tr = [{"attributes": {"kind": "buy" if x[1] == "b" else "sell", "volume_in_usd": x[2],
+                                      "tx_from_address": x[4], "block_timestamp": ""}}
+                      for x in early if x[0] / 1000 <= t0 + VET_SECS][-300:]
+                if T.vet(tr, BOTS)["verdict"] != "SKIP":
+                    cs = gt_candles(curve, t0)
+                    if cs is not None:
+                        rec["candles"], rec["until"] = cs, t0 + KEEP_SECS
+                        with lock:
+                            stats["candidates"] = stats.get("candidates", 0) + 1
         except Exception as e:
             with lock:
                 stats["errors"] += 1

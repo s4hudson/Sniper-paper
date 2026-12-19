@@ -54,7 +54,7 @@ def main():
             TB.bump(TB.counts, "SKIP (few trades)"); continue
         if r.get("complete") is False or r.get("truncated"):
             TB.bump(TB.counts, "data incomplete (busy coin)"); continue
-        res = TB.simulate(r["mint"], r["t0"], [expand(c) for c in r["trades"]], bots)
+        res = TB.simulate(r["mint"], r["t0"], [expand(c) for c in r["trades"]], bots, r.get("candles"))
         if res and r.get("until") is not None and r["until"] < r["t0"] + TB.ENTRY_DELAY + T.HOLD_SECS:
             TB.bump(TB.counts, "no exit data"); continue  # vetted on early data only
         if res:

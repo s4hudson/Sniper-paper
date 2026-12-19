@@ -105,3 +105,11 @@ def test_fast_trades_from_curve_tx():
     tx["slot"] = 5
     out = F.trades_from([tx], "M", "C")
     assert out and out[0][1] == "b" and abs(out[0][2] - 0.5) < 1e-9 and out[0][4] == "W"
+
+
+def test_candle_path_checks_wick_low_first():
+    _a, sys.argv = sys.argv, ["x"]
+    import sniper_tape_backtest as TB
+    sys.argv = _a
+    path = TB.candle_path([[60, 1, 3, 0.5, 2], [0, 9, 9, 9, 9]], 50, 600)
+    assert [p for _, p in path] == [1, 0.5, 3, 2]  # candle at 0 ends before entry+... only t>entry kept
