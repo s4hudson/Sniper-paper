@@ -376,3 +376,84 @@ def test_bot_list_flags_wallet_in_three_dumped_pools(T):
         T.gt.add(a, name=a.upper() + " / SOL", sells=10_000, wallets="shared")
     T.main()
     assert "sharedw0" in open("bots.txt").read()
+
+
+# ---------- added after the re-audit (mutation gaps) ----------
+def test_closed_row_is_on_disk_before_run_ends(T):
+    """H2: a stopped position's row must be written as soon as it closes."""
+    T.gt.add("a", name="A / SOL")
+    T.gt.add("b", name="B / SOL")
+    start, seen = T.clock.t, {}
+
+    def prices(t):
+        T.gt.pools["a"]["price"] = 0.5 if t - start > 300 else 1.0     # A stops at ~300s
+        T.gt.pools["b"]["price"] = 1 + ((t // 20) % 3) / 100
+        if t - start > 500 and os.path.exists("results.csv"):
+            seen["rows_mid_run"] = len(rows())
+    T.clock.hooks.append(prices)
+    T.main()
+    assert seen["rows_mid_run"] == 1 and len(rows()) == 2
+
+
+def test_run_budget_really_binds(T, monkeypatch):
+    """Slow APIs between vetting and entry must not push the run past its budget."""
+    T.gt.add("good", name="GOOD / SOL")
+    T.clock.hooks.append(lambda t: T.gt.pools["good"].update(price=1 + ((t // 20) % 3) / 100))
+    real = T.pool_info
+
+    def slow(addr):
+        T.clock.sleep(500)            # e.g. GeckoTerminal 429 backoff
+        return real(addr)
+    monkeypatch.setattr(T, "pool_info", slow)
+    T.main()
+    r = rows()
+    assert len(r) == 1 and r[0]["exit"] == "budget"
+    assert int(r[0]["hold_s"]) < T.HOLD_SECS
+    assert T.clock.t <= T.T0 + T.RUN_BUDGET_SECS + T.CHECK_SECS
+
+
+def test_notify_never_sends_key(T, monkeypatch):
+    T.HKEY, T.TOPIC = "SECRETKEY123", "topic"
+    sent = []
+    monkeypatch.setattr(T.requests, "post", lambda url, data=None, timeout=None, **k: sent.append(data) or Resp())
+    T.notify("error at /?api-key=SECRETKEY123")
+    assert sent and b"SECRETKEY123" not in sent[0]
+
+
+def test_failed_insider_check_trades_as_unchecked(T, monkeypatch):
+    T.HKEY = "k"
+    monkeypatch.setattr(T, "insider_check", lambda mint, early: ([], 0, False))
+    monkeypatch.setattr(T, "curve_prices", lambda addrs: {})
+    T.gt.add("good", name="GOOD / SOL")
+    T.clock.hooks.append(lambda t: T.gt.pools["good"].update(price=1 + (t % 5) / 100))
+    T.main()
+    assert rows()[0]["verdict"] == "UNCHECKED"
+
+
+def test_recovery_does_not_duplicate_written_row(T):
+    T.ensure_results_header()
+    p = pos(T)
+    p["t_entry"] = T.clock.t
+    T.close(p, -40, "stop 30s", T.clock.t)
+    T.write_result(p)
+    p["done"] = False                       # killed before the saved state was updated
+    with open("open_positions.json", "w") as f:
+        json.dump([p], f)
+    assert T.recover_open() == 0 and len(rows()) == 1
+
+
+def test_corrupt_open_positions_kept_and_reported(T):
+    T.ensure_results_header()
+    with open("open_positions.json", "w") as f:
+        f.write("{not json")
+    assert T.recover_open() == 0
+    assert os.path.exists("open_positions.json.corrupt")
+
+
+def test_all_positions_share_one_entry_time(T):
+    T.gt.add("a", name="A / SOL")
+    T.gt.add("b", name="B / SOL")
+    T.clock.hooks.append(lambda t: [p.update(price=1 + ((t // 20) % 3) / 100) for p in T.gt.pools.values()])
+    T.main()
+    assert len({r["time_utc"] for r in rows()}) == 1
+    assert len({r["hold_s"] for r in rows()}) == 1

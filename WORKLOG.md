@@ -17,4 +17,12 @@ Audits: engineering/QA and security/skeptical, run independently on main @6cd8ab
 | L | Same token could be traded twice; time_utc was exit time; test alert on every run; GT 5xx not retried | Low | Dedupe on pool/mint; time_utc = entry, new exit_utc/hold_s; alert only on `test_alert` input; retries with Retry-After | `test_second_run_*`, `test_get_*` |
 | L | Stray `github/` workflow copy, committed `__pycache__`, unpinned `requests` | Low | Removed; `.gitignore`; `requirements.txt` pinned; tests workflow; backtest workflow read-only | — |
 
+### Re-audit (mutation checks) and follow-up fixes
+- Medium: killed run could write a position twice -> recovery skips pools already in results.csv (`test_recovery_does_not_duplicate_written_row`).
+- Medium: slow Helius during the insider check could overrun the budget -> RPC deadline during vetting; check fails as UNCHECKED.
+- Low: entries priced one by one with chain prices read earlier -> GT prices first, then one on-chain read and one shared entry time.
+- Low: corrupt open_positions.json silently dropped -> kept as `.corrupt` and an alert is sent.
+- Low: "budget" exits counted as full holds -> excluded in analyze.py. Header migration now atomic.
+- Tests that let fixes regress were replaced. Mutations now caught: in-loop row write, budget cap, UNCHECKED verdict, notify scrubbing, recovery dedupe, C1 entry timing, save/recover state. One survives: per-pick entry time (the fake API has no delay between picks).
+
 Open (not fixed): Actions pinned by tag not SHA; flat 7% cost model; no size-based price impact; HELIUS_KEY rotation and ntfy topic hardening (owner); strategy has negative paper expectancy.

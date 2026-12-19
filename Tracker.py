@@ -60,6 +60,7 @@ HEADER = ["time_utc", "token", "verdict", "buyers", "trades_per_buyer", "top_pct
           "exit_utc", "hold_s"]
 
 T0 = time.time()
+RPC_DEADLINE = None  # while vetting: RPC calls stop (and the check fails) past this time
 
 
 def scrub(s):
@@ -143,6 +144,8 @@ def prices_multi(addrs):
 def rpc(method, params, tries=4):
     err = None
     for i in range(tries):
+        if RPC_DEADLINE and time.time() > RPC_DEADLINE:
+            raise Exception(f"rpc {method}: run budget reached")
         time.sleep(0.15)
         try:
             r = requests.post(RPC, json={"jsonrpc": "2.0", "id": 1, "method": method,
@@ -391,11 +394,12 @@ def ensure_results_header():
         return
     if rows and HEADER[:len(rows[0])] != rows[0]:
         raise SystemExit("results.csv header is not a prefix of HEADER; refusing to rewrite")
-    with open(RESULTS, "w", newline="") as f:
+    with open(RESULTS + ".tmp", "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(HEADER)
         for r in rows[1:]:
             w.writerow(r + [""] * (len(HEADER) - len(r)))
+    os.replace(RESULTS + ".tmp", RESULTS)
 
 
 def append_row(r):
@@ -429,13 +433,20 @@ def recover_open():
     try:
         with open(OPEN) as f:
             left = json.load(f)
-    except Exception:
-        left = []
+    except Exception as e:
+        os.replace(OPEN, OPEN + ".corrupt")
+        notify(f"open_positions.json unreadable ({type(e).__name__}); kept as .corrupt")
+        return 0
+    done = traded_keys()
+    n = 0
     for pos in left:
+        if pos.get("pool") in done:   # its row was written just before the kill
+            continue
         pos["exit"], pos["t_exit"] = "lost (run killed)", time.time()
         append_row(row(pos))
+        n += 1
     os.remove(OPEN)
-    return len(left)
+    return n
 
 
 def load_bots():
@@ -517,7 +528,10 @@ def main():
             continue
         verdict, ins_flags, fresh_n, ok = v["verdict"], [], "", False
         if HKEY:
+            global RPC_DEADLINE
+            RPC_DEADLINE = T0 + RUN_BUDGET_SECS - HOLD_SECS - 60
             ins_flags, fresh_n, ok = insider_check(mint, v["early"])
+            RPC_DEADLINE = None
             log(f"  insider check: {', '.join(ins_flags) or ('clean' if ok else 'FAILED')} "
                 f"| fresh wallets {fresh_n}/{len(v['early'])}")
             if ins_flags:
@@ -535,14 +549,16 @@ def main():
     log("New bot wallets:", len(new_bots), "| total:", len(bots | new_bots))
 
     # 2) open every passing position together, at a fresh price
-    positions = []
-    chain_now = curve_prices([c["addr"] for c in picks])
+    positions, priced = [], []
     for c in picks:
         try:
-            pe, mc = pool_info(c["addr"])
+            priced.append((c,) + pool_info(c["addr"]))
         except Exception as e:
             log(f"  {c['name']}: price failed:", e)
-            continue
+    # on-chain prices read right before entry, all at once, so no pick waits unwatched
+    chain_now = curve_prices([c["addr"] for c, _, _ in priced])
+    t_entry = time.time()
+    for c, pe, mc in priced:
         run = (pe / c["p0"] - 1) * 100 if c["p0"] else 0
         if mc >= MAX_ENTRY_MC_SOL:
             log(f"  skip {c['name']}: mc {mc:.0f} SOL, at or near graduation (price feed freezes)")
@@ -557,7 +573,7 @@ def main():
         pos = new_position(v=c["verdict"], name=c["name"], addr=c["addr"], entry=pe, mc=mc,
                            buyers=v["buyers"], per=v["per"], top=v["top"], run=run,
                            fresh=c["fresh"], ins=c["ins"], pool=c["addr"], mint=c["mint"],
-                           age=age_secs(c["created"]), src=src, t_entry=time.time())
+                           age=age_secs(c["created"]), src=src, t_entry=t_entry)
         positions.append(pos)
         notify(f"{pos['v']}: {pos['name']} | {pos['buyers']} buyers | mc {mc:.0f} SOL | up "
                f"{run:+.0f}% since listing | insiders: {pos['ins']}. Paper trade started.")
@@ -596,12 +612,13 @@ def main():
         for pos in live:
             if pos["done"]:
                 write_result(pos)
-        save_open(positions)
+        save_open(positions)  # a kill between the two is fine: recovery skips written pools
 
     t = time.time()
     for pos in positions:
         if not pos["done"]:
             finish(pos, t, "budget" if t >= T0 + RUN_BUDGET_SECS else "time stop")
+    for pos in positions:
         write_result(pos)
     if os.path.exists(OPEN):
         os.remove(OPEN)

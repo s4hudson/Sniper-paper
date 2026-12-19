@@ -22,7 +22,7 @@ def f(x, d=0.0):
 
 rows = list(csv.DictReader(open("results.csv", newline="")))
 good, dropped = [], {"stale": 0, "non-SOL": 0, "mc>=300": 0, "no measurement": 0}
-NO_MEASURE = ("lost (run killed)", "no price read", "graduated before first read")
+NO_MEASURE = ("lost (run killed)", "no price read", "graduated before first read", "budget")
 for r in rows:
     old_cost = f(r.get("cost_pct"), 4.0) if r.get("cost_pct") else 4.0
     r["net"] = f(r["net_pct"]) + old_cost - COST
