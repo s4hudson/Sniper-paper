@@ -155,6 +155,8 @@ def trades_from(txs, mint, curve):
         else:
             continue
         user_side.pop(pool, None)
+        # no real buyer gets half the supply: such accounts are the launch's pool/vaults
+        user_side = {o: d for o, d in user_side.items() if max(pre[o], post[o]) < 5e8}
         tot = sum(abs(d) for d in user_side.values())
         if not tot:
             continue
