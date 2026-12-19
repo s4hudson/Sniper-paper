@@ -147,12 +147,23 @@ def trades_from(txs, mint, curve):
         buy = d_sol > 0
         user_side = {o: d for o, d in moves.items() if (d > 0) == buy}
         pool_side = {o: d for o, d in moves.items() if (d > 0) != buy}
-        if not user_side or not pool_side:
+        if pool_side:
+            pool = max(pool_side, key=lambda o: abs(pool_side[o]))
+        elif buy and user_side:  # create tx: the pool's token account is new, so it "gains" too
+            pool = max(user_side, key=lambda o: user_side[o])
+            user_side = {o: d for o, d in user_side.items() if o != pool}
+        else:
             continue
-        owner, d_tok = max(user_side.items(), key=lambda kv: abs(kv[1]))
-        trader = owner if owner in signers else signers[0]
-        out.append([tx["blockTime"] * 1000, "b" if buy else "s", abs(d_sol), abs(d_sol) / abs(d_tok),
-                    trader, tx.get("slot", 0), n, 0])
+        user_side.pop(pool, None)
+        tot = sum(abs(d) for d in user_side.values())
+        if not tot:
+            continue
+        # several users in one transaction (bundles): one trade each, SOL split by tokens
+        for owner, d_tok in sorted(user_side.items(), key=lambda kv: -abs(kv[1])):
+            trader = owner if owner in signers or len(user_side) > 1 else signers[0]
+            sol = abs(d_sol) * abs(d_tok) / tot
+            out.append([tx["blockTime"] * 1000, "b" if buy else "s", sol, abs(d_sol) / tot,
+                        trader, tx.get("slot", 0), n, 0])
     return out
 
 
