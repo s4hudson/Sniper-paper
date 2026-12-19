@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt solders==0.29.0
       - run: |
           read -r A B C <<< "$ARGS"
           for x in "$A" "$B" "$C"; do [[ "$x" =~ ^[0-9.]+$ ]] || { echo "bad args"; exit 1; }; done

@@ -36,3 +36,15 @@ def test_trade_volume_from_curve_not_payer():
     tr = B.trade_from_tx(_tx("C", "M", "W", int(3.5e9), 3 * 10**9, 1000, 0), "M", "C")["attributes"]
     assert tr["kind"] == "sell"
     assert B.trade_from_tx(_tx("C", "M", "W", 3e9, 3e9, 0, 0), "M", "C") is None
+
+
+def test_curve_is_derived_from_mint():
+    assert B.bonding_curve("DntwyB6kotPm9ixA8Z88Vkh1wa6MvaCv9rJAcftvpump") == \
+        "EdLdRokQMZ8xhVH8nRur2gqjfxte6KVuwwz4RD1oSr6J"
+
+
+def test_shared_vault_is_not_the_trader():
+    tx = _tx("C", "M", "W", 3 * 10**9, int(3.5e9), 0, 1000)
+    for side in ("preTokenBalances", "postTokenBalances"):
+        tx["meta"][side][0]["owner"] = "VAULT"  # tokens held by a vault, not the curve PDA
+    assert B.trade_from_tx(tx, "M", "C")["attributes"]["tx_from_address"] == "W"

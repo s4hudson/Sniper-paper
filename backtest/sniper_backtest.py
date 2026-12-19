@@ -35,7 +35,7 @@ H_FROM, H_TO, SAMPLE = (float(sys.argv[1]) if len(sys.argv) > 1 else 2,
                         int(sys.argv[3]) if len(sys.argv) > 3 else 400)
 calls = {"rpc": 0, "gt": 0}
 counts_g = {}  # diagnostics: anchor use, SKIP flags
-MAX_SIG_PAGES = 40  # newest-first paging: a curve with >40k txs since launch is skipped
+MAX_SIG_PAGES = 10  # newest-first fallback: a curve with >10k txs since launch is skipped
 # Live runs enter ~255-419 s after launch (median ~300): GT indexing + WAIT_SECS + vetting.
 ENTRY_DELAY = 300
 
@@ -82,16 +82,31 @@ def keys(tx):
     return [k["pubkey"] if isinstance(k, dict) else k for k in tx["transaction"]["message"]["accountKeys"]]
 
 
+PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+
+
+def bonding_curve(mint):
+    """pump.fun's bonding-curve PDA for a mint: seeds ["bonding-curve", mint]."""
+    from solders.pubkey import Pubkey
+    return str(Pubkey.find_program_address([b"bonding-curve", bytes(Pubkey.from_string(mint))],
+                                           Pubkey.from_string(PUMP_PROGRAM))[0])
+
+
 def launch_from_create(tx):
-    """(mint, curve, t0) from a create tx: the curve's token account gets ~all supply."""
+    """(mint, curve, t0) from a create tx. The mint is the token that got ~all supply; the
+    curve is derived from it (not taken from the token holder, which can be a shared vault)
+    and must appear in the create transaction, or the launch is rejected."""
     best = None
     for b in tx["meta"].get("postTokenBalances") or []:
         amt = float(b["uiTokenAmount"].get("uiAmount") or 0)
         if best is None or amt > best[0]:
-            best = (amt, b["mint"], b.get("owner"))
+            best = (amt, b["mint"])
     if not best or best[0] < 5e8:
         return None
-    return best[1], best[2], tx["blockTime"]
+    curve = bonding_curve(best[1])
+    if curve not in keys(tx):
+        return None
+    return best[1], curve, tx["blockTime"]
 
 
 def trade_from_tx(tx, mint, curve):
@@ -109,7 +124,10 @@ def trade_from_tx(tx, mint, curve):
            for b in tx["meta"].get("preTokenBalances") or [] if b["mint"] == mint}
     post = {b.get("owner"): float(b["uiTokenAmount"].get("uiAmount") or 0)
             for b in tx["meta"].get("postTokenBalances") or [] if b["mint"] == mint}
-    moves = {o: post.get(o, 0) - pre.get(o, 0) for o in set(pre) | set(post) if o and o != curve}
+    pool_side = max(set(pre) | set(post), key=lambda o: max(pre.get(o, 0), post.get(o, 0)), default=None)
+    # the pool's token vault is by far the largest holder in the first minutes
+    moves = {o: post.get(o, 0) - pre.get(o, 0) for o in set(pre) | set(post)
+             if o and o != curve and o != pool_side}
     moves = {o: d for o, d in moves.items() if d}
     if not moves or d_sol == 0:
         return None
