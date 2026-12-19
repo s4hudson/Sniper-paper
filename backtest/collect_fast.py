@@ -26,6 +26,8 @@ DATA = os.environ.get("DATA_DIR", "data")
 BUDGET = float(os.environ.get("COLLECT_MINUTES", "9")) * 60
 THREADS = int(os.environ.get("THREADS", "10"))
 RPS = float(os.environ.get("RPS", "9"))  # free plan: 10 requests/s
+MAX_PAGES = int(os.environ.get("MAX_PAGES", "8"))
+VET_SECS = 300
 lock = threading.Lock()
 stats = {"calls": 0, "429": 0, "launches": 0, "saved": 0, "errors": 0, "mb": 0.0}
 _next = [0.0]
@@ -43,9 +45,10 @@ def pace():
 
 
 def gtfa(addr, gte, lt, token=None, details="full"):
+    # status=succeeded: busy coins are full of failed bot transactions, which filled pages
     opts = {"transactionDetails": details, "sortOrder": "asc", "limit": 1000,
             "encoding": "jsonParsed", "maxSupportedTransactionVersion": 1,
-            "filters": {"blockTime": {"gte": int(gte), "lt": int(lt)}}}
+            "filters": {"blockTime": {"gte": int(gte), "lt": int(lt)}, "status": "succeeded"}}
     if token:
         opts["paginationToken"] = token
     for i in range(8):
@@ -68,6 +71,18 @@ def gtfa(addr, gte, lt, token=None, details="full"):
             raise Exception(f"gtfa: {j['error']}")
         return j["result"]
     raise Exception("gtfa: gave up")
+
+
+def pages(addr, gte, lt, max_pages=MAX_PAGES):
+    """All successful transactions of addr in [gte, lt), oldest first. (txs, complete?)"""
+    txs, token = [], None
+    for _ in range(max_pages):
+        res = gtfa(addr, gte, lt, token)
+        txs += res.get("data") or []
+        token = res.get("paginationToken")
+        if not token or not res.get("data"):
+            return txs, True
+    return txs, False
 
 
 def keys(tx):
@@ -151,15 +166,16 @@ def main():
         sig, mint, t0 = x
         try:
             curve = C.curve_of(mint)
-            res = gtfa(curve, t0 - 2, t0 + KEEP_SECS)
-            txs = res.get("data") or []
-            for _ in range(4):  # busy coins: follow pages (oldest first) to cover the hold
-                if not res.get("paginationToken"):
-                    break
-                res = gtfa(curve, t0 - 2, t0 + KEEP_SECS, res["paginationToken"])
-                txs += res.get("data") or []
-            rec = {"sig": sig, "mint": mint, "t0": t0, "trades": trades_from(txs, mint, curve),
-                   "src": "helius-gtfa", "truncated": bool(res.get("paginationToken"))}
+            vet_end = t0 + VET_SECS + 5
+            txs, done = pages(curve, t0 - 2, vet_end)
+            early = trades_from(txs, mint, curve)
+            rec = {"sig": sig, "mint": mint, "t0": t0, "trades": early, "src": "helius-gtfa",
+                   "complete": done, "until": vet_end}
+            # exits are only needed for coins that could pass vetting (>= 15 distinct buyers)
+            if done and len({x[4] for x in early if x[1] == "b"}) >= 15:
+                more, done2 = pages(curve, vet_end, t0 + KEEP_SECS)
+                rec["trades"] = early + trades_from(more, mint, curve)
+                rec["complete"], rec["until"] = done2, t0 + KEEP_SECS
         except Exception as e:
             with lock:
                 stats["errors"] += 1
