@@ -30,6 +30,9 @@ MAX_PAGES = int(os.environ.get("MAX_PAGES", "8"))
 VET_PAGES = int(os.environ.get("VET_PAGES", "20"))  # first 5 min of a busy coin
 BOTS = T.load_bots()
 CANDLE_MIN_BUYERS = int(os.environ.get("CANDLE_MIN_BUYERS", "15"))
+GT_GRACE = float(os.environ.get("GT_GRACE_MINUTES", "3")) * 60
+import queue  # noqa: E402
+gt_queue = queue.Queue()
 VET_SECS = 300
 lock = threading.Lock()
 stats = {"calls": 0, "429": 0, "launches": 0, "saved": 0, "errors": 0, "mb": 0.0}
@@ -198,6 +201,8 @@ def done_sigs():
         with gzip.open(f, "rt") as fh:
             for line in C._lines(fh):
                 r = json.loads(line)
+                if r.get("patch"):
+                    continue
                 if r.get("complete") is not False and not r.get("truncated") and \
                         (r.get("src") != "helius-gtfa" or r.get("v", 1) >= 2):
                     s.add(r["sig"])
@@ -237,14 +242,10 @@ def main():
             early = trades_from(txs, mint, curve)
             rec = {"sig": sig, "mint": mint, "t0": t0, "trades": early, "src": "helius-gtfa", "v": 2,
                    "complete": done, "until": vet_end}
-            # exit prices (1-minute candles, one call) for every coin with enough early buyers,
-            # so looser rule variants can be replayed too, not just the current rules
+            # exit prices for every coin with enough early buyers come from GeckoTerminal
+            # (~30 calls/min), on its own thread so Helius workers never wait for it
             if done and len({x[4] for x in early if x[1] == "b" and x[0] / 1000 <= t0 + VET_SECS}) >= CANDLE_MIN_BUYERS:
-                cs = gt_candles(curve, t0)
-                if cs is not None:
-                    rec["candles"], rec["until"] = cs, t0 + KEEP_SECS
-                    with lock:
-                        stats["candidates"] = stats.get("candidates", 0) + 1
+                gt_queue.put((sig, curve, t0))
         except Exception as e:
             with lock:
                 stats["errors"] += 1
@@ -256,8 +257,44 @@ def main():
                 out.flush()
                 log(f"{stats['saved']} saved in {(time.time() - t_start) / 60:.1f} min | {stats}")
 
+    def gt_worker():
+        while True:
+            item = gt_queue.get()
+            if item is None:
+                return
+            sig, curve, t0 = item
+            if time.time() - t_start > BUDGET + GT_GRACE:
+                continue
+            cs = gt_candles(curve, t0)
+            if cs is not None:
+                with lock:
+                    out.write(json.dumps({"sig": sig, "patch": True, "candles": cs,
+                                          "until": t0 + KEEP_SECS}, separators=(",", ":")) + "\n")
+                    stats["candidates"] = stats.get("candidates", 0) + 1
+
+    # backfill: cached coins with enough early buyers but no exit candles yet
+    import glob
+    cached, patched = {}, set()
+    for f in glob.glob(os.path.join(DATA, "*.jsonl.gz")):
+        with gzip.open(f, "rt") as fh:
+            for line in C._lines(fh):
+                r = json.loads(line)
+                if r.get("patch"):
+                    patched.add(r["sig"])
+                elif r.get("src") == "helius-gtfa" and r.get("v", 1) >= 2 and r.get("complete") is not False:
+                    cached[r["sig"]] = r
+    back = [r for s_, r in cached.items() if s_ not in patched and not r.get("candles")
+            and len({x[4] for x in r["trades"] if x[1] == "b" and x[0] / 1000 <= r["t0"] + VET_SECS}) >= CANDLE_MIN_BUYERS]
+    for r in back:
+        gt_queue.put((r["sig"], C.curve_of(r["mint"]), r["t0"]))
+    log(f"backfilling exit candles for {len(back)} cached coins")
+    gt_thread = threading.Thread(target=gt_worker, daemon=True)
+    gt_thread.start()
     with ThreadPoolExecutor(THREADS) as ex:
         list(ex.map(work, todo))
+    log(f"Helius part done; {gt_queue.qsize()} coins still waiting for candles")
+    gt_queue.put(None)
+    gt_thread.join(timeout=GT_GRACE + 60)
     out.close()
     log(f"DONE {stats['saved']} launches in {(time.time() - t_start) / 60:.1f} min -> {path} | {stats}")
 

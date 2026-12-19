@@ -14,14 +14,19 @@ import glob, gzip, json  # noqa: E402
 
 
 def load():
-    recs = {}
+    recs, patches = {}, {}
     for f in sorted(glob.glob(os.path.join(R.DATA, "*.jsonl.gz"))):
         with gzip.open(f, "rt") as fh:
             for line in R._lines(fh):
                 r = json.loads(line)
+                if r.get("patch"):
+                    patches[r["sig"]] = r; continue
                 if r.get("src") == "helius-gtfa" and r.get("v", 1) < 2:
                     continue
                 recs[r["sig"]] = r
+    for sig, pt in patches.items():
+        if sig in recs:
+            recs[sig]["candles"], recs[sig]["until"] = pt["candles"], pt["until"]
     return [r for r in recs.values() if r.get("mint") and r.get("trades") and r.get("candles")
             and r.get("complete") is not False]
 

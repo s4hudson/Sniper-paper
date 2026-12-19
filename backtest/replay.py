@@ -37,14 +37,19 @@ def expand(c):
 
 def main():
     t = time.time()
-    recs = {}
+    recs, patches = {}, {}
     for f in sorted(glob.glob(os.path.join(DATA, "*.jsonl.gz"))):
         with gzip.open(f, "rt") as fh:
             for line in _lines(fh):
                 r = json.loads(line)
+                if r.get("patch"):
+                    patches[r["sig"]] = r; continue
                 if r["sig"] in recs and r.get("src") == "helius-gtfa" and r.get("v", 1) < 2:
                     continue
                 recs[r["sig"]] = r
+    for sig, pt in patches.items():  # exit candles fetched separately, merged by launch
+        if sig in recs:
+            recs[sig]["candles"], recs[sig]["until"] = pt["candles"], pt["until"]
     bots = T.load_bots()
     rows = []
     for r in recs.values():
