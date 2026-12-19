@@ -6,7 +6,7 @@ recs = [json.loads(l) for f in sorted(glob.glob("data/fast-*.jsonl.gz")) for l i
 recs = [r for r in recs if r.get("mint") and r.get("trades") and r.get("complete") is not False
         and not r.get("truncated") and len(r["trades"]) >= 15]
 random.seed(1)
-for r in random.sample(recs, 1):
+for r in random.sample(recs, 8):
     mint, t0 = r["mint"], r["t0"]; curve = C.curve_of(mint)
     tape = [x for x in TB.tape(mint, t0 - 5) if x.get("kind") == "swap" and t0 - 2 <= x["blockTimeMs"] / 1000 < t0 + 300]
     tids = {x["txId"] for x in tape}
@@ -29,6 +29,10 @@ for r in random.sample(recs, 1):
                      "dSOL=0" if ci is not None and m["postBalances"][ci] == m["preBalances"][ci] else "dSOL ok",
                      "tok bal rows %d" % len([b for b in (m.get("postTokenBalances") or []) if b["mint"] == mint]))] += 1
     print("  rebuild failures in shared txs:", dict(reasons))
+    got = F.trades_from(txs, mint, curve)
+    tb = {x["trader"]["address"] for x in tape if x["side"] == "buy"}; hb = {x[4] for x in got if x[1] == "b"}
+    tsol = sum(float(x["valueNative"]) for x in tape if x["side"] == "buy"); hsol = sum(x[2] for x in got if x[1] == "b")
+    print(f"  MATCH trades tape {len(tape)} rebuilt {len(got)} | buyers tape {len(tb)} rebuilt {len(hb)} overlap {len(tb & hb)} | buy SOL ratio {hsol / tsol if tsol else 0:.3f}")
     # also: does gtfa without status filter return the missing ones?
     res = F.gtfa(curve, t0 - 2, t0 + 305)
     print("  first page size", len(res.get("data") or []), "token", bool(res.get("paginationToken")))

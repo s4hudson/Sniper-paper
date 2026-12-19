@@ -42,6 +42,8 @@ def main():
         with gzip.open(f, "rt") as fh:
             for line in _lines(fh):
                 r = json.loads(line)
+                if r["sig"] in recs and r.get("src") == "helius-gtfa" and r.get("v", 1) < 2:
+                    continue
                 recs[r["sig"]] = r
     bots = T.load_bots()
     rows = []
@@ -52,6 +54,8 @@ def main():
             TB.bump(TB.counts, "too busy"); continue
         if r.get("trades") is None:
             TB.bump(TB.counts, "SKIP (few trades)"); continue
+        if r.get("src") == "helius-gtfa" and r.get("v", 1) < 2:
+            continue  # v1 rebuild missed custodial-vault trades (checked against pump.fun's tape)
         if r.get("complete") is False or r.get("truncated"):
             TB.bump(TB.counts, "data incomplete (busy coin)"); continue
         res = TB.simulate(r["mint"], r["t0"], [expand(c) for c in r["trades"]], bots, r.get("candles"))

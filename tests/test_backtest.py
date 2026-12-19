@@ -103,8 +103,12 @@ def test_fast_trades_from_curve_tx():
     import collect_fast as F
     tx = _tx("C", "M", "W", 3 * 10**9, int(3.5e9), 0, 1000)
     tx["slot"] = 5
+    tx["transaction"]["message"]["accountKeys"] = [{"pubkey": "bot", "signer": True}, {"pubkey": "C"}]
     out = F.trades_from([tx], "M", "C")
-    assert out and out[0][1] == "b" and abs(out[0][2] - 0.5) < 1e-9 and out[0][4] == "W"
+    # owner W didn't sign (custodial vault style), so the signer is credited
+    assert out and out[0][1] == "b" and abs(out[0][2] - 0.5) < 1e-9 and out[0][4] == "bot"
+    tx["transaction"]["message"]["accountKeys"][0] = {"pubkey": "W", "signer": True}
+    assert F.trades_from([tx], "M", "C")[0][4] == "W"
 
 
 def test_candle_path_checks_wick_low_first():

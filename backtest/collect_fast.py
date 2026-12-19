@@ -9,7 +9,7 @@ Writes the same cache format as collect.py (data/*.jsonl.gz), so replay.py reads
 Usage (needs HELIUS_KEY): python backtest/collect_fast.py [h_from] [h_to] [sample]
 Time-boxed by COLLECT_MINUTES (default 9).
 """
-import gzip, json, os, random, sys, threading, time
+import collections, gzip, json, os, random, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import requests
 
@@ -117,33 +117,42 @@ def keys(tx):
 
 
 def trades_from(txs, mint, curve):
-    """Compact trades [ms, side, sol, price, trader, slot, idx, 0] from curve transactions."""
+    """Compact trades [ms, side, sol, price, trader, slot, idx, 0] from curve transactions.
+    Side comes from the curve's SOL (in = buy). The pool side is the token account moving
+    against it; the trader is the token owner if it signed, else the transaction's first
+    signer (custodial bot vaults hold tokens for many users; pump.fun credits the signer)."""
     out = []
     for n, tx in enumerate(txs):
         m = tx.get("meta") or {}
         if m.get("err"):
             continue
-        ks = keys(tx)
+        ak = tx["transaction"]["message"]["accountKeys"]
+        ks = [k["pubkey"] if isinstance(k, dict) else k for k in ak]
+        signers = [k["pubkey"] for k in ak if isinstance(k, dict) and k.get("signer")] or ks[:1]
         if curve not in ks:
             continue
         ci = ks.index(curve)
-        d_sol = abs(m["postBalances"][ci] - m["preBalances"][ci]) / 1e9
-        pre = {b.get("owner"): float(b["uiTokenAmount"].get("uiAmount") or 0)
-               for b in m.get("preTokenBalances") or [] if b["mint"] == mint}
-        post = {b.get("owner"): float(b["uiTokenAmount"].get("uiAmount") or 0)
-                for b in m.get("postTokenBalances") or [] if b["mint"] == mint}
-        owners = set(pre) | set(post)
-        if not owners or d_sol == 0:
+        d_sol = (m["postBalances"][ci] - m["preBalances"][ci]) / 1e9
+        if d_sol == 0:
             continue
-        pool = max(owners, key=lambda o: max(pre.get(o, 0), post.get(o, 0)))
-        moves = {o: post.get(o, 0) - pre.get(o, 0) for o in owners if o and o not in (curve, pool)}
-        moves = {o: d for o, d in moves.items() if d}
-        if not moves:
+        pre = collections.defaultdict(float); post = collections.defaultdict(float)
+        for b in m.get("preTokenBalances") or []:
+            if b["mint"] == mint:
+                pre[b.get("owner")] += float(b["uiTokenAmount"].get("uiAmount") or 0)
+        for b in m.get("postTokenBalances") or []:
+            if b["mint"] == mint:
+                post[b.get("owner")] += float(b["uiTokenAmount"].get("uiAmount") or 0)
+        moves = {o: post[o] - pre[o] for o in set(pre) | set(post) if o}
+        moves = {o: d for o, d in moves.items() if abs(d) > 1e-9}
+        buy = d_sol > 0
+        user_side = {o: d for o, d in moves.items() if (d > 0) == buy}
+        pool_side = {o: d for o, d in moves.items() if (d > 0) != buy}
+        if not user_side or not pool_side:
             continue
-        trader, d_tok = max(moves.items(), key=lambda kv: abs(kv[1]))
-        price = d_sol / abs(d_tok)  # SOL per token for this fill
-        out.append([tx["blockTime"] * 1000, "b" if d_tok > 0 else "s", d_sol, price, trader,
-                    tx.get("slot", 0), n, 0])
+        owner, d_tok = max(user_side.items(), key=lambda kv: abs(kv[1]))
+        trader = owner if owner in signers else signers[0]
+        out.append([tx["blockTime"] * 1000, "b" if buy else "s", abs(d_sol), abs(d_sol) / abs(d_tok),
+                    trader, tx.get("slot", 0), n, 0])
     return out
 
 
@@ -175,7 +184,8 @@ def done_sigs():
         with gzip.open(f, "rt") as fh:
             for line in C._lines(fh):
                 r = json.loads(line)
-                if r.get("complete") is not False and not r.get("truncated"):
+                if r.get("complete") is not False and not r.get("truncated") and \
+                        (r.get("src") != "helius-gtfa" or r.get("v", 1) >= 2):
                     s.add(r["sig"])
                 else:
                     s.discard(r["sig"])
@@ -211,7 +221,7 @@ def main():
             vet_end = t0 + VET_SECS + 5
             txs, done = pages(curve, t0 - 2, vet_end, VET_PAGES)
             early = trades_from(txs, mint, curve)
-            rec = {"sig": sig, "mint": mint, "t0": t0, "trades": early, "src": "helius-gtfa",
+            rec = {"sig": sig, "mint": mint, "t0": t0, "trades": early, "src": "helius-gtfa", "v": 2,
                    "complete": done, "until": vet_end}
             # exits only for coins the rules would buy: 1-minute candles, one call
             if done and len(early) >= 15:
