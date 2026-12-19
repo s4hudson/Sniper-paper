@@ -64,3 +64,25 @@ def test_tape_sim_uses_tracker_exits():
     r = TB.simulate("M", t0, trs, set())
     assert r and r["verdict"] == "PASS" and r["exit"].startswith("3x")
     assert TB.simulate("M", t0, None, set()) is None
+
+
+def test_replay_roundtrip(tmp_path, monkeypatch):
+    import gzip, json
+    _a, sys.argv = sys.argv, ["x"]
+    import sniper_tape_backtest as TB, collect as C
+    sys.argv = _a
+    t0 = 1_000_000
+    tape = [{"blockTimeMs": (t0 + i) * 1000, "blockId": "1", "txIndex": i, "eventIndex": 0, "kind": "swap",
+             "venue": "pump", "side": "buy", "priceQuote": "3e-08", "valueNative": "0.1",
+             "trader": {"address": f"w{i}"}} for i in range(1, 31)]
+    tape += [dict(tape[0], blockTimeMs=(t0 + 400) * 1000, txIndex=400, priceQuote="9.5e-08",
+                  trader={"address": "y"})]
+    rec = {"sig": "s", "mint": "M", "t0": t0, "n_early": 30, "trades": [C.compact(x) for x in tape]}
+    with gzip.open(tmp_path / "run-x.jsonl.gz", "wt") as f:
+        f.write(json.dumps(rec) + "\n")
+    import replay as R
+    monkeypatch.setattr(R, "DATA", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    R.main()
+    rows = list(__import__("csv").DictReader(open(tmp_path / "replay_out.csv")))
+    assert len(rows) == 1 and rows[0]["exit"].startswith("3x")

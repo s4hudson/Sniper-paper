@@ -1,0 +1,50 @@
+name: backtest-collect
+on:
+  push:
+    branches: [claude/project-thread-hwepkd]
+    paths: [backtest/collect.py, .github/workflows/collect.yml]
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "hours_from hours_to max_launches"
+        default: "2 26 100000"
+      minutes:
+        description: "collection time budget (minutes)"
+        default: "25"
+permissions:
+  contents: write
+concurrency:
+  group: backtest-collect
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt solders==0.29.0
+      - name: Collect (time-boxed)
+        run: |
+          read -r A B C <<< "$ARGS"
+          for x in "$A" "$B" "$C" "$MIN"; do [[ "$x" =~ ^[0-9.]+$ ]] || { echo "bad args"; exit 1; }; done
+          COLLECT_MINUTES="$MIN" python -u backtest/collect.py "$A" "$B" "$C"
+        env:
+          ARGS: ${{ inputs.args || '2 26 100000' }}
+          MIN: ${{ inputs.minutes || '25' }}
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+      - name: Save data to the branch
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet && exit 0
+          git commit -m "backtest data: $(ls data | wc -l) cache files"
+          for i in 1 2 3 4 5; do git pull --rebase -q origin "$GITHUB_REF_NAME" && git push -q origin "HEAD:$GITHUB_REF_NAME" && exit 0; sleep $((i*5)); done
+          exit 1
+      - name: Replay on everything cached
+        if: always()
+        run: python -u backtest/replay.py
