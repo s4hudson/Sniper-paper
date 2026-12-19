@@ -259,6 +259,8 @@ def main():
     w = None
     import bisect
     for i, (_, sig) in enumerate(sample):
+        if i % 25 == 0:  # at the top: `continue` below used to skip this, so runs showed no progress
+            log(f"{i}/{len(sample)} done in {(time.time() - T_START) / 60:.1f} min | {counts} | trades {len(rows)} | calls {calls} | {counts_g}")
         try:
             tx = get_tx(sig)
             l = tx and launch_from_create(tx)
@@ -313,8 +315,6 @@ def main():
         except Exception as e:
             counts["error"] = counts.get("error", 0) + 1
             log("error:", type(e).__name__, str(e)[:120])
-        if i % 25 == 0:
-            log(f"{i}/{len(sample)} done in {(time.time() - T_START) / 60:.1f} min | {counts} | trades {len(rows)} | calls {calls} | {counts_g}")
     log("FINAL counts:", counts, "| calls:", calls)
     log("diagnostics:", counts_g)
     seen = sum(counts.values())
