@@ -457,3 +457,88 @@ def test_all_positions_share_one_entry_time(T):
     T.main()
     assert len({r["time_utc"] for r in rows()}) == 1
     assert len({r["hold_s"] for r in rows()}) == 1
+
+
+# ---------- v7: fill model and risk rules ----------
+VS, VT = 32_000_000_000, 1_000_000_000_000_000   # ~32 SOL virtual, 1e15 raw tokens
+
+
+def test_round_trip_at_unchanged_reserves_costs_only_fees(T):
+    p = pos(T)
+    T.fill_open(p, (VS, VT))
+    T.close(p, 0, "time stop", 10, (VS, VT))
+    fee_only = ((1 - T.CURVE_FEE) ** 2 * T.PAPER_SIZE_SOL - T.PRIORITY_FEE_SOL) / (T.PAPER_SIZE_SOL + T.PRIORITY_FEE_SOL) - 1
+    assert float(T.fill_net_pct(p)) == pytest.approx(fee_only * 100, abs=0.1)
+
+
+def test_bigger_size_pays_more_impact_when_price_moved(T):
+    def net(size):
+        T.PAPER_SIZE_SOL = size
+        p = pos(T)
+        T.fill_open(p, (VS, VT))
+        T.close(p, 50, "x", 10, (VS * 1.22, VT / 1.22))   # price +~49% from other buyers
+        return float(T.fill_net_pct(p))
+    small, big = net(0.05), net(5.0)
+    assert small > big and 30 < small < 50
+
+
+def test_partial_sell_then_close_sells_everything_once(T):
+    p = pos(T)
+    T.fill_open(p, (VS, VT))
+    T.apply_price(p, 2.1, 5, (VS * 1.45, VT / 1.45))      # TP1: half sold
+    assert p["fill"]["held"] == pytest.approx(p["fill"]["tokens"] / 2)
+    T.finish(p, 600)
+    assert p["fill"]["held"] == pytest.approx(0, abs=1)
+
+
+def test_gt_position_has_no_fill_model(T):
+    p = pos(T)
+    p["src"] = "gt"
+    T.close(p, 10, "x", 5)
+    assert T.fill_net_pct(p) == ""
+
+
+def write_today(T, nets):
+    T.ensure_results_header()
+    import datetime as dt
+    day = dt.datetime.fromtimestamp(T.clock.t, dt.timezone.utc).strftime("%Y-%m-%d")
+    for n in nets:
+        r = [""] * len(T.HEADER)
+        r[0], r[1], r[8], r[9] = day + " 01:00", "X / SOL", str(n), "time stop"
+        T.append_row(r)
+
+
+def test_risk_rules(T, monkeypatch):
+    assert T.risk_check(0) == ""
+    assert T.risk_check(2) == "2 open"
+    write_today(T, [-10, -10, -10])
+    assert T.risk_check(0) == "3 losers in a row"
+    write_today(T, [-30])
+    assert T.risk_check(0) == "4 trades today"
+
+
+def test_daily_loss_cap(T):
+    write_today(T, [-60])
+    assert T.risk_check(0) == "daily loss cap"
+
+
+def test_kill_switch(T, monkeypatch):
+    monkeypatch.setenv("TRACKER_KILL", "1")
+    assert T.risk_check(0) == "kill switch"
+
+
+def test_risk_recorded_not_enforced_by_default(T):
+    write_today(T, [-60])
+    T.gt.add("good", name="GOOD / SOL")
+    T.clock.hooks.append(lambda t: T.gt.pools["good"].update(price=1 + ((t // 20) % 3) / 100))
+    T.main()
+    r = [x for x in rows() if x["token"] == "GOOD / SOL"]
+    assert len(r) == 1 and r[0]["risk_block"] == "daily loss cap"
+
+
+def test_risk_enforced_blocks_entry(T):
+    write_today(T, [-60])
+    T.RISK_ENFORCE = True
+    T.gt.add("good", name="GOOD / SOL")
+    T.main()
+    assert [x for x in rows() if x["token"] == "GOOD / SOL"] == []

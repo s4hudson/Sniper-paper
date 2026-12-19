@@ -61,6 +61,13 @@ print(line("  runup < 50% at entry", [r for r in good if f(r["runup_pct"]) < 50]
 print(line("  runup >= 50% at entry", [r for r in good if f(r["runup_pct"]) >= 50]))
 print(line("  buyers >= 100", [r for r in good if f(r["buyers"]) >= 100]))
 print(line("  buyers < 100", [r for r in good if f(r["buyers"]) < 100]))
+fills = [f(r["fill_net_pct"]) for r in good if r.get("fill_net_pct")]
+if fills:
+    print(f"Modelled fills (fixed SOL size vs curve reserves, 1.25% fee each side + priority): "
+          f"n={len(fills)} mean={st.mean(fills):+.1f}% median={st.median(fills):+.1f}%")
+risky = [r for r in good if r.get("risk_block")]
+if risky:
+    print(line("  would be blocked by risk rules", risky))
 stops = [r for r in good if r["exit"].startswith("stop")]
 if stops:
     print(f"Stop exits: {len(stops)}, avg net {st.mean(r['net'] for r in stops):+.0f}% "

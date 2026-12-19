@@ -50,6 +50,20 @@ WSOL = "So11111111111111111111111111111111111111112"
 # pump-fun pool stops trading and its price freezes, so a paper trade there measures nothing.
 MAX_ENTRY_MC_SOL = 300
 RESULTS, BOTS, OPEN = "results.csv", "bots.txt", "open_positions.json"
+# Fill model (on-chain positions only): buy a fixed SOL size against the bonding curve's
+# constant-product reserves, sell back against the reserves read at exit, pay the curve fee
+# on both sides plus a priority fee per transaction. Fee: 1.25% per trade (0.95% protocol +
+# 0.30% creator) per pump.fun's schedule as of May 2026; check pump.fun/docs/fees.
+PAPER_SIZE_SOL = float(os.environ.get("PAPER_SIZE_SOL", "0.05"))
+CURVE_FEE = 0.0125
+PRIORITY_FEE_SOL = 0.0002   # estimate per transaction; measure from a real wallet
+# Account-level risk rules (the owner's trading rules, in paper form). In paper mode they
+# are recorded in the risk_block column but don't stop data collection unless
+# RISK_ENFORCE=1. A file named KILL in the repo, or TRACKER_KILL=1, stops new positions.
+MAX_TRADES_PER_DAY, MAX_OPEN, MAX_LOSERS_IN_ROW = 4, 2, 3
+DAILY_LOSS_CAP_PCT = 50     # realized loss in % of one position size per UTC day (~$10 on $20)
+RISK_ENFORCE = os.environ.get("RISK_ENFORCE") == "1"
+LAST_RESERVES = {}          # pool -> (virtual_sol, virtual_token) from the latest curve read
 HEADER = ["time_utc", "token", "verdict", "buyers", "trades_per_buyer", "top_pct",
           "runup_pct", "peak_pct", "net_pct", "exit", "mc_sol",
           "fresh_early_buyers", "insider_flags",
@@ -57,7 +71,10 @@ HEADER = ["time_utc", "token", "verdict", "buyers", "trades_per_buyer", "top_pct
           "trough_pct", "price_moves", "age_at_entry_s", "cost_pct", "pool", "mint",
           "price_src",
           # added Dec 19 2026 (v6): time_utc is now the entry time
-          "exit_utc", "hold_s"]
+          "exit_utc", "hold_s",
+          # v7: modelled fill for PAPER_SIZE_SOL against curve reserves (chain rows only),
+          # and the account-level risk rule that would have blocked this entry
+          "size_sol", "fill_net_pct", "risk_block"]
 
 T0 = time.time()
 RPC_DEADLINE = None  # while vetting: RPC calls stop (and the check fails) past this time
@@ -189,6 +206,8 @@ def curve_prices(addrs):
             if len(d) < 49:
                 continue
             vt, vs = struct.unpack_from("<2Q", d, 8)
+            if vt and vs:
+                LAST_RESERVES[a] = (vs, vt)
             if d[48]:  # graduated: reserves are zeroed, so there is no curve price
                 out[a] = (None, True)
             elif vt:
@@ -324,6 +343,45 @@ def vet(trades, bots):
             "wallets": set(buy_usd), "early": early}
 
 
+def buy_tokens(vs, vt, sol):
+    """Tokens received for `sol` lamports-equivalent paid in (fee taken first)."""
+    x = sol * (1 - CURVE_FEE)
+    return vt - vs * vt / (vs + x)
+
+
+def fill_open(pos, res):
+    if not res:
+        return
+    vs, vt = res
+    size = PAPER_SIZE_SOL * 1e9               # curve reserves are in lamports
+    x = size * (1 - CURVE_FEE)
+    tokens = buy_tokens(vs, vt, size)
+    # x_net / held: what our own trade added to the curve, so later sells are priced
+    # against reserves that include it (reads from other wallets' trades don't)
+    pos["fill"] = {"tokens": tokens, "held": tokens, "x_net": x,
+                   "sol_in": size + PRIORITY_FEE_SOL * 1e9, "sol_out": 0.0, "res": [vs, vt]}
+
+
+def fill_sell(pos, frac, res):
+    """Sell `frac` of the original tokens at reserves `res` (or the last ones seen)."""
+    f = pos.get("fill")
+    if not f or frac <= 0:
+        return
+    vs, vt = res or f["res"]
+    f["res"] = [vs, vt]
+    q = min(f["tokens"] * frac, f["held"])
+    vs_a, vt_a = vs + f["x_net"], vt - f["held"]      # pool as it would be with our buy in it
+    y = vs_a - vs_a * vt_a / (vt_a + q)               # SOL out before fee
+    f["x_net"] -= y
+    f["held"] -= q
+    f["sol_out"] += y * (1 - CURVE_FEE) - PRIORITY_FEE_SOL * 1e9
+
+
+def fill_net_pct(pos):
+    f = pos.get("fill")
+    return "" if not f else f"{(f['sol_out'] / f['sol_in'] - 1) * 100:.1f}"
+
+
 def new_position(**kw):
     p = {"left": 1.0, "real": 0.0, "done": False, "peak": 0.0, "trough": 0.0, "moves": 0,
          "last": 0.0, "reads": 0, "exit": "time stop", "t_exit": None}
@@ -332,8 +390,9 @@ def new_position(**kw):
     return p
 
 
-def apply_price(pos, p, t):
-    """Update one open position with a new price p at time t (seconds since epoch)."""
+def apply_price(pos, p, t, res=None):
+    """Update one open position with a new price p at time t (seconds since epoch).
+    res: curve reserves (vs, vt) at this read, for the fill model."""
     held = int(t - pos["t_entry"])
     if p != pos["prev"]:
         pos["moves"] += 1
@@ -342,17 +401,21 @@ def apply_price(pos, p, t):
     chg = (p / pos["entry"] - 1) * 100 if pos["entry"] else 0
     pos["last"], pos["peak"] = chg, max(pos["peak"], chg)
     pos["trough"] = min(pos["trough"], chg)
+    if res and pos.get("fill"):
+        pos["fill"]["res"] = list(res)
     if chg <= STOP:
-        close(pos, chg, f"stop {held}s", t)
+        close(pos, chg, f"stop {held}s", t, res)
         return
     if pos["left"] == 1.0 and chg >= TP1:
         pos["real"] += 0.5 * chg
         pos["left"] = 0.5
+        fill_sell(pos, 0.5, res)
     if chg >= TP2:
-        close(pos, chg, f"3x {held}s", t)
+        close(pos, chg, f"3x {held}s", t, res)
 
 
-def close(pos, chg, why, t):
+def close(pos, chg, why, t, res=None):
+    fill_sell(pos, pos["left"], res)
     pos["real"] += pos["left"] * chg
     pos["left"], pos["done"], pos["exit"], pos["t_exit"] = 0, True, why, t
 
@@ -378,7 +441,8 @@ def row(pos):
             f"{pos['peak']:.0f}", f"{net:.0f}", pos["exit"], f"{pos['mc']:.0f}", pos["fresh"],
             safe_cell(pos["ins"]), f"{pos['trough']:.0f}", pos["moves"], pos["age"], COST,
             pos["pool"], pos["mint"], pos["src"], ts(t_exit, "%Y-%m-%d %H:%M:%S"),
-            int(t_exit - pos["t_entry"])]
+            int(t_exit - pos["t_entry"]), PAPER_SIZE_SOL if pos.get("fill") else "",
+            fill_net_pct(pos), pos.get("risk", "")]
 
 
 # ---------- storage ----------
@@ -455,6 +519,32 @@ def load_bots():
             return set(l.strip() for l in f if l.strip()) | SEED_BOTS
     except FileNotFoundError:
         return set(SEED_BOTS)
+
+
+def risk_check(n_open_now, today=None):
+    """Which of the owner's account-level rules would block a new entry now ('' if none).
+    Uses results.csv rows entered today (UTC): modelled fill if present, else net_pct."""
+    if os.environ.get("TRACKER_KILL") == "1" or os.path.exists("KILL"):
+        return "kill switch"
+    today = today or datetime.fromtimestamp(time.time(), timezone.utc).strftime("%Y-%m-%d")
+    nets = []
+    if os.path.exists(RESULTS):
+        with open(RESULTS, newline="") as f:
+            for r in csv.DictReader(f):
+                if r["time_utc"].startswith(today) and r["exit"] not in (
+                        "lost (run killed)", "no price read", "graduated before first read"):
+                    v = r.get("fill_net_pct") or r.get("net_pct")
+                    if _is_number(v):
+                        nets.append(float(v))
+    if len(nets) + n_open_now >= MAX_TRADES_PER_DAY:
+        return f"{MAX_TRADES_PER_DAY} trades today"
+    if n_open_now >= MAX_OPEN:
+        return f"{MAX_OPEN} open"
+    if sum(nets) <= -DAILY_LOSS_CAP_PCT:
+        return "daily loss cap"
+    if len(nets) >= MAX_LOSERS_IN_ROW and all(x < 0 for x in nets[-MAX_LOSERS_IN_ROW:]):
+        return f"{MAX_LOSERS_IN_ROW} losers in a row"
+    return ""
 
 
 def budget_left():
@@ -569,11 +659,18 @@ def main():
                 log(f"  skip {c['name']}: bonding curve already complete (graduated)")
                 continue
             pe, src = cv[0], "chain"  # entry in the same units as the on-chain checks
+        risk = risk_check(len(positions))
+        if risk:
+            log(f"  risk rule: {risk}" + (" -> not entering" if RISK_ENFORCE else " (recorded only)"))
+            if RISK_ENFORCE:
+                continue
         v = c["v"]
         pos = new_position(v=c["verdict"], name=c["name"], addr=c["addr"], entry=pe, mc=mc,
                            buyers=v["buyers"], per=v["per"], top=v["top"], run=run,
                            fresh=c["fresh"], ins=c["ins"], pool=c["addr"], mint=c["mint"],
-                           age=age_secs(c["created"]), src=src, t_entry=t_entry)
+                           age=age_secs(c["created"]), src=src, t_entry=t_entry, risk=risk)
+        if src == "chain":
+            fill_open(pos, LAST_RESERVES.get(c["addr"]))
         positions.append(pos)
         notify(f"{pos['v']}: {pos['name']} | {pos['buyers']} buyers | mc {mc:.0f} SOL | up "
                f"{run:+.0f}% since listing | insiders: {pos['ins']}. Paper trade started.")
@@ -608,7 +705,7 @@ def main():
                 p = gt.get(pos["addr"])
             if not p:
                 continue
-            apply_price(pos, p, t)
+            apply_price(pos, p, t, LAST_RESERVES.get(pos["addr"]) if pos["src"] == "chain" else None)
         for pos in live:
             if pos["done"]:
                 write_result(pos)
