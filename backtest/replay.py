@@ -49,7 +49,12 @@ def main():
                 recs[r["sig"]] = r
     for sig, pt in patches.items():  # exit candles fetched separately, merged by launch
         if sig in recs:
-            recs[sig]["candles"], recs[sig]["until"] = pt["candles"], pt["until"]
+            if pt.get("trades_after") is not None:
+                recs[sig]["trades"] = [x for x in recs[sig]["trades"] if x[0] / 1000 <= recs[sig]["t0"] + 305] + pt["trades_after"]
+                recs[sig].pop("candles", None)
+            else:
+                recs[sig]["candles"] = pt["candles"]
+            recs[sig]["until"] = pt["until"]
     bots = T.load_bots()
     rows = []
     for r in recs.values():

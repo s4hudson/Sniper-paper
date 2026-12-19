@@ -26,9 +26,14 @@ def load():
                 recs[r["sig"]] = r
     for sig, pt in patches.items():
         if sig in recs:
-            recs[sig]["candles"], recs[sig]["until"] = pt["candles"], pt["until"]
-    return [r for r in recs.values() if r.get("mint") and r.get("trades") and r.get("candles")
-            and r.get("complete") is not False]
+            if pt.get("trades_after") is not None:
+                recs[sig]["trades"] = [x for x in recs[sig]["trades"] if x[0] / 1000 <= recs[sig]["t0"] + 305] + pt["trades_after"]
+                recs[sig].pop("candles", None)
+            else:
+                recs[sig]["candles"] = pt["candles"]
+            recs[sig]["until"] = pt["until"]
+    return [r for r in recs.values() if r.get("mint") and r.get("trades") and r.get("complete") is not False
+            and r.get("until", 0) >= r["t0"] + 300 + T.HOLD_SECS]
 
 
 def make_vet(min_buyers, max_top, max_per, dump_ratio):
@@ -52,7 +57,7 @@ def run(recs, vet, stop, tp1, tp2):
     TB.counts.clear()
     out = []
     for r in recs:
-        res = TB.simulate(r["mint"], r["t0"], [R.expand(c) for c in r["trades"]], BOTS, r["candles"])
+        res = TB.simulate(r["mint"], r["t0"], [R.expand(c) for c in r["trades"]], BOTS, r.get("candles"))
         if res:
             out.append((r["t0"], float(res["net_fill"]) if res["net_fill"] not in ("", None) else res["net_flat"]))
     T.vet = ORIG_VET

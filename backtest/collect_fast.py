@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import Tracker as T  # noqa: E402
 import collect as C  # noqa: E402
+import sniper_tape_backtest as TB  # noqa: E402
 
 KEY = os.environ["HELIUS_KEY"]
 RPC = "https://mainnet.helius-rpc.com/?api-key=" + KEY
@@ -30,6 +31,7 @@ MAX_PAGES = int(os.environ.get("MAX_PAGES", "8"))
 VET_PAGES = int(os.environ.get("VET_PAGES", "20"))  # first 5 min of a busy coin
 BOTS = T.load_bots()
 CANDLE_MIN_BUYERS = int(os.environ.get("CANDLE_MIN_BUYERS", "15"))
+EXIT_THREADS = int(os.environ.get("EXIT_THREADS", "2"))  # pump.fun tape, polite
 GT_GRACE = float(os.environ.get("GT_GRACE_MINUTES", "3")) * 60
 import queue  # noqa: E402
 gt_queue = queue.Queue()
@@ -245,7 +247,7 @@ def main():
             # exit prices for every coin with enough early buyers come from GeckoTerminal
             # (~30 calls/min), on its own thread so Helius workers never wait for it
             if done and len({x[4] for x in early if x[1] == "b" and x[0] / 1000 <= t0 + VET_SECS}) >= CANDLE_MIN_BUYERS:
-                gt_queue.put((sig, curve, t0))
+                gt_queue.put((sig, curve, t0, mint))
         except Exception as e:
             with lock:
                 stats["errors"] += 1
@@ -257,19 +259,32 @@ def main():
                 out.flush()
                 log(f"{stats['saved']} saved in {(time.time() - t_start) / 60:.1f} min | {stats}")
 
-    def gt_worker():
+    def exit_worker():
+        """Exit prices: pump.fun's tape (trades after the vet window); GeckoTerminal candles
+        only when the tape is too long (busy coins)."""
         while True:
             item = gt_queue.get()
             if item is None:
-                return
-            sig, curve, t0 = item
+                gt_queue.put(None); return
+            sig, curve, t0, mint = item
             if time.time() - t_start > BUDGET + GT_GRACE:
                 continue
-            cs = gt_candles(curve, t0)
-            if cs is not None:
+            patch = None
+            try:
+                trs = TB.tape(mint, t0 - 5)
+            except Exception:
+                trs = None
+            if trs is not None:
+                after = [C.compact(x) for x in trs if x.get("kind") == "swap" and x.get("venue") == "pump"
+                         and x["side"] in ("buy", "sell") and t0 + VET_SECS + 5 < x["blockTimeMs"] / 1000 <= t0 + KEEP_SECS]
+                patch = {"sig": sig, "patch": True, "trades_after": after, "until": t0 + KEEP_SECS, "exit_src": "tape"}
+            else:
+                cs = gt_candles(curve, t0)
+                if cs is not None:
+                    patch = {"sig": sig, "patch": True, "candles": cs, "until": t0 + KEEP_SECS, "exit_src": "gt"}
+            if patch:
                 with lock:
-                    out.write(json.dumps({"sig": sig, "patch": True, "candles": cs,
-                                          "until": t0 + KEEP_SECS}, separators=(",", ":")) + "\n")
+                    out.write(json.dumps(patch, separators=(",", ":")) + "\n")
                     stats["candidates"] = stats.get("candidates", 0) + 1
 
     # backfill: cached coins with enough early buyers but no exit candles yet
@@ -286,15 +301,17 @@ def main():
     back = [r for s_, r in cached.items() if s_ not in patched and not r.get("candles")
             and len({x[4] for x in r["trades"] if x[1] == "b" and x[0] / 1000 <= r["t0"] + VET_SECS}) >= CANDLE_MIN_BUYERS]
     for r in back:
-        gt_queue.put((r["sig"], C.curve_of(r["mint"]), r["t0"]))
+        gt_queue.put((r["sig"], C.curve_of(r["mint"]), r["t0"], r["mint"]))
     log(f"backfilling exit candles for {len(back)} cached coins")
-    gt_thread = threading.Thread(target=gt_worker, daemon=True)
-    gt_thread.start()
+    ex_threads = [threading.Thread(target=exit_worker, daemon=True) for _ in range(EXIT_THREADS)]
+    for th in ex_threads:
+        th.start()
     with ThreadPoolExecutor(THREADS) as ex:
         list(ex.map(work, todo))
     log(f"Helius part done; {gt_queue.qsize()} coins still waiting for candles")
     gt_queue.put(None)
-    gt_thread.join(timeout=GT_GRACE + 60)
+    for th in ex_threads:
+        th.join(timeout=GT_GRACE + 60)
     out.close()
     log(f"DONE {stats['saved']} launches in {(time.time() - t_start) / 60:.1f} min -> {path} | {stats}")
 
