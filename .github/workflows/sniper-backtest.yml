@@ -20,8 +20,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python -u backtest/sniper_backtest.py ${{ inputs.args || '2 26 400' }}
+      - run: |
+          read -r A B C <<< "$ARGS"
+          for x in "$A" "$B" "$C"; do [[ "$x" =~ ^[0-9.]+$ ]] || { echo "bad args"; exit 1; }; done
+          python -u backtest/sniper_backtest.py "$A" "$B" "$C"
         env:
+          ARGS: ${{ inputs.args || '2 26 400' }}
           HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
       - uses: actions/upload-artifact@v4
         if: always()

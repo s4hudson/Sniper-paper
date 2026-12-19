@@ -9,13 +9,15 @@ How it works
   2. Early trades: the bonding curve's transactions in the first WAIT_SECS after launch,
      rebuilt from chain (buyer, side, SOL size) and fed to Tracker.vet() unchanged.
   3. Exits: GeckoTerminal 1-minute candles (price in SOL) of the curve pool, from entry
-     (launch + WAIT_SECS + 60 s for vetting) for HOLD_SECS, with Tracker's stop/TP rules.
+     (launch + ENTRY_DELAY, matching live entry ages) for HOLD_SECS, with Tracker's stop/TP rules.
   4. Costs: flat Tracker.COST, and the fill model (PAPER_SIZE_SOL against curve reserves
      implied by price, 1.25% fee each side, priority fee).
 
 Known gaps: the insider check is not replayed (it only labels trades, it doesn't block
 them); bots.txt is today's list (slight lookahead); 1-minute candles are coarser than the
-live 5-second checks; launches with more than ~10,000 transactions are skipped.
+live 5-second checks, so wicks stop out more often than live and TP1 books exactly +100%;
+launches with more than ~40,000 transactions are skipped (share reported: survivorship
+bias, these are the biggest runners). Fills assume no latency slippage.
 """
 import csv, json, math, os, random, statistics as st, sys, time
 import requests
@@ -32,6 +34,9 @@ H_FROM, H_TO, SAMPLE = (float(sys.argv[1]) if len(sys.argv) > 1 else 2,
                         float(sys.argv[2]) if len(sys.argv) > 2 else 26,
                         int(sys.argv[3]) if len(sys.argv) > 3 else 400)
 calls = {"rpc": 0, "gt": 0}
+MAX_SIG_PAGES = 40  # newest-first paging: a curve with >40k txs since launch is skipped
+# Live runs enter ~255-419 s after launch (median ~300): GT indexing + WAIT_SECS + vetting.
+ENTRY_DELAY = 300
 
 
 def log(*a):
@@ -88,28 +93,35 @@ def launch_from_create(tx):
     return best[1], best[2], tx["blockTime"]
 
 
-def trade_from_tx(tx, mint):
-    """Rebuild one swap: payer, buy/sell, SOL moved. None if it isn't a trade of `mint`."""
+def trade_from_tx(tx, mint, curve):
+    """Rebuild one swap of `mint`: trader, buy/sell, SOL moved through the curve.
+    SOL comes from the bonding curve's own lamport change, so ATA rent, tips and bot fees
+    paid by the trader don't count as volume. None if it isn't a trade of `mint`."""
     if tx["meta"].get("err"):
         return None
-    payer = keys(tx)[0]
-    pre = {(b.get("owner"), b["mint"]): float(b["uiTokenAmount"].get("uiAmount") or 0)
-           for b in tx["meta"].get("preTokenBalances") or []}
-    post = {(b.get("owner"), b["mint"]): float(b["uiTokenAmount"].get("uiAmount") or 0)
-            for b in tx["meta"].get("postTokenBalances") or []}
-    d_tok = post.get((payer, mint), 0) - pre.get((payer, mint), 0)
-    if d_tok == 0:
+    ks = keys(tx)
+    if curve not in ks:
         return None
-    d_sol = (tx["meta"]["preBalances"][0] - tx["meta"]["postBalances"][0] - tx["meta"]["fee"]) / 1e9
-    return {"attributes": {"kind": "buy" if d_tok > 0 else "sell", "volume_in_usd": abs(d_sol),
-                           "tx_from_address": payer,
+    ci = ks.index(curve)
+    d_sol = abs(tx["meta"]["postBalances"][ci] - tx["meta"]["preBalances"][ci]) / 1e9
+    pre = {b.get("owner"): float(b["uiTokenAmount"].get("uiAmount") or 0)
+           for b in tx["meta"].get("preTokenBalances") or [] if b["mint"] == mint}
+    post = {b.get("owner"): float(b["uiTokenAmount"].get("uiAmount") or 0)
+            for b in tx["meta"].get("postTokenBalances") or [] if b["mint"] == mint}
+    moves = {o: post.get(o, 0) - pre.get(o, 0) for o in set(pre) | set(post) if o and o != curve}
+    moves = {o: d for o, d in moves.items() if d}
+    if not moves or d_sol == 0:
+        return None
+    trader, d_tok = max(moves.items(), key=lambda kv: abs(kv[1]))
+    return {"attributes": {"kind": "buy" if d_tok > 0 else "sell", "volume_in_usd": d_sol,
+                           "tx_from_address": trader,
                            "block_timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(tx["blockTime"]))}}
 
 
 def early_sigs(curve, t0, until):
     """Signatures on the curve between t0 and until (oldest first). None if too busy."""
     out, before = [], None
-    for _ in range(10):
+    for _ in range(MAX_SIG_PAGES):
         opts = {"limit": 1000}
         if before:
             opts["before"] = before
@@ -146,14 +158,19 @@ def fill_pct(entry_p, exits):
 
 
 def simulate(candles, t_entry):
-    """Tracker's exits on 1-minute candles. Returns (net_pct_before_cost, exit, peak, fills)."""
-    c = [x for x in candles if x[0] >= t_entry - 60]
+    """Tracker's exits on 1-minute candles [t, o, h, l, c, v].
+    Entry is at the open of the first candle starting at or after t_entry; only that candle
+    and later ones can trigger exits (an earlier candle's wick happened before we owned it).
+    Returns None when no candle falls in the hold window (no price data, not a trade)."""
+    c = sorted(x for x in candles if t_entry <= x[0] <= t_entry + T.HOLD_SECS)
     if not c:
         return None
-    e = c[0][1] if c[0][0] >= t_entry else c[0][4]
+    t_in, e = c[0][0], c[0][1]
+    if e <= 0:
+        return None
     left, real, peak, fills, last = 1.0, 0.0, 0.0, [], e
     for t, o, h, l, cl, v in c:
-        if t > t_entry + T.HOLD_SECS:
+        if t > t_in + T.HOLD_SECS:
             break
         lo, hi = (l / e - 1) * 100, (h / e - 1) * 100
         peak = max(peak, hi)
@@ -192,6 +209,8 @@ def main():
     sample = random.sample(creates, min(SAMPLE, len(creates)))
     bots = T.load_bots()
     rows, counts, checked = [], {}, False
+    out = open("backtest/sniper_out.csv", "w", newline="")
+    w = None
     for i, sig in enumerate(sample):
         try:
             tx = get_tx(sig)
@@ -209,12 +228,12 @@ def main():
                 counts["too busy"] = counts.get("too busy", 0) + 1; continue
             if len(es) < 15:  # fewer than 15 trades -> fewer than 15 buyers -> SKIP
                 counts["SKIP (few trades)"] = counts.get("SKIP (few trades)", 0) + 1; continue
-            trades = [tr for s in es[-300:] for tr in [trade_from_tx(get_tx(s["signature"]), mint)] if tr]
+            trades = [tr for s in es[-300:] for tr in [trade_from_tx(get_tx(s["signature"]), mint, curve)] if tr]
             v = T.vet(trades, bots)
             counts[v["verdict"]] = counts.get(v["verdict"], 0) + 1
             if v["verdict"] == "SKIP":
                 continue
-            t_entry = t0 + T.WAIT_SECS + 60
+            t_entry = t0 + ENTRY_DELAY
             j = gt(f"/pools/{curve}/ohlcv/minute?aggregate=1&limit=60&currency=token&token=base"
                    f"&before_timestamp={int(t_entry + T.HOLD_SECS + 120)}")
             cs = sorted(j.get("data", {}).get("attributes", {}).get("ohlcv_list") or [])
@@ -229,12 +248,19 @@ def main():
                              curve=curve, verdict=v["verdict"], buyers=v["buyers"],
                              top=round(v["top"]), mc_sol=round(mc), exit=ex, peak=round(peak),
                              net_flat=round(real - T.COST, 1), net_fill=round(fill_pct(e, fills), 1)))
+            if w is None:
+                w = csv.DictWriter(out, fieldnames=list(rows[0])); w.writeheader()
+            w.writerow(rows[-1]); out.flush()
         except Exception as e:
             counts["error"] = counts.get("error", 0) + 1
             log("error:", type(e).__name__, str(e)[:120])
         if i % 25 == 0:
             log(f"{i}/{len(sample)} done | {counts} | trades {len(rows)} | calls {calls}")
     log("FINAL counts:", counts, "| calls:", calls)
+    seen = sum(counts.values())
+    busy = counts.get("too busy", 0)
+    log(f"too busy (skipped, likely the biggest runners): {busy}/{seen} = "
+        f"{100 * busy / max(seen, 1):.1f}% of sampled launches")
     for name, sel in (("all", rows), ("PASS", [r for r in rows if r["verdict"] == "PASS"]),
                       ("WATCH", [r for r in rows if r["verdict"] == "WATCH"])):
         if not sel:
@@ -243,11 +269,7 @@ def main():
             n = sorted(r[k] for r in sel)
             log(f"{name} {k}: n={len(n)} wins={sum(x > 0 for x in n)} mean={st.mean(n):+.1f}% "
                 f"median={st.median(n):+.1f}% mean w/o best={st.mean(n[:-1]) if len(n) > 1 else 0:+.1f}%")
-    with open("backtest/sniper_out.csv", "w", newline="") as f:
-        if rows:
-            w = csv.DictWriter(f, fieldnames=list(rows[0]))
-            w.writeheader(); w.writerows(rows)
-
+    out.close()
 
 if __name__ == "__main__":
     main()

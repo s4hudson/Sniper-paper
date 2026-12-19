@@ -379,7 +379,9 @@ def fill_sell(pos, frac, res):
 
 def fill_net_pct(pos):
     f = pos.get("fill")
-    return "" if not f else f"{(f['sol_out'] / f['sol_in'] - 1) * 100:.1f}"
+    if not f or pos.get("exit") == "lost (run killed)" or not f.get("sol_out"):
+        return ""
+    return f"{(f['sol_out'] / f['sol_in'] - 1) * 100:.1f}"
 
 
 def new_position(**kw):
@@ -527,16 +529,20 @@ def risk_check(n_open_now, today=None):
     if os.environ.get("TRACKER_KILL") == "1" or os.path.exists("KILL"):
         return "kill switch"
     today = today or datetime.fromtimestamp(time.time(), timezone.utc).strftime("%Y-%m-%d")
-    nets = []
+    nets, n_trades = [], 0
     if os.path.exists(RESULTS):
         with open(RESULTS, newline="") as f:
             for r in csv.DictReader(f):
-                if r["time_utc"].startswith(today) and r["exit"] not in (
-                        "lost (run killed)", "no price read", "graduated before first read"):
-                    v = r.get("fill_net_pct") or r.get("net_pct")
-                    if _is_number(v):
-                        nets.append(float(v))
-    if len(nets) + n_open_now >= MAX_TRADES_PER_DAY:
+                if not r["time_utc"].startswith(today) or r.get("risk_block"):
+                    continue  # a trade the rules themselves blocked would never have happened
+                n_trades += 1  # killed or budget-closed runs were still real entries
+                if r["exit"] in ("lost (run killed)", "no price read", "graduated before first read",
+                                 "budget"):
+                    continue  # no honest P/L for these
+                v = r.get("fill_net_pct") or r.get("net_pct")
+                if _is_number(v):
+                    nets.append(float(v))
+    if n_trades + n_open_now >= MAX_TRADES_PER_DAY:
         return f"{MAX_TRADES_PER_DAY} trades today"
     if n_open_now >= MAX_OPEN:
         return f"{MAX_OPEN} open"
@@ -659,7 +665,7 @@ def main():
                 log(f"  skip {c['name']}: bonding curve already complete (graduated)")
                 continue
             pe, src = cv[0], "chain"  # entry in the same units as the on-chain checks
-        risk = risk_check(len(positions))
+        risk = risk_check(sum(1 for p in positions if not p.get("risk")))
         if risk:
             log(f"  risk rule: {risk}" + (" -> not entering" if RISK_ENFORCE else " (recorded only)"))
             if RISK_ENFORCE:

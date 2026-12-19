@@ -542,3 +542,29 @@ def test_risk_enforced_blocks_entry(T):
     T.gt.add("good", name="GOOD / SOL")
     T.main()
     assert [x for x in rows() if x["token"] == "GOOD / SOL"] == []
+
+
+def test_risk_ignores_rows_it_blocked_and_counts_budget_and_killed(T):
+    T.ensure_results_header()
+    import datetime as dt
+    day = dt.datetime.fromtimestamp(T.clock.t, dt.timezone.utc).strftime("%Y-%m-%d")
+    rb = T.HEADER.index("risk_block")
+
+    def add(net, ex, block=""):
+        r = [""] * len(T.HEADER)
+        r[0], r[1], r[8], r[9], r[rb] = day + " 01:00", "X / SOL", str(net), ex, block
+        T.append_row(r)
+    for _ in range(5):
+        add(-80, "stop", "4 trades today")  # trades that would never have happened
+    assert T.risk_check(0) == ""
+    add(-100, "lost (run killed)")
+    add(-90, "budget")
+    assert T.risk_check(0) == ""          # neither counts toward the loss cap
+    assert T.risk_check(2) == "4 trades today"  # but both were real entries
+
+
+def test_lost_row_has_no_fill_value(T):
+    p = pos(T)
+    p["fill"] = {"sol_in": 0.05, "sol_out": 0.0}
+    p["exit"] = "lost (run killed)"
+    assert T.fill_net_pct(p) == ""
