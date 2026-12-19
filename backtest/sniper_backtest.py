@@ -40,6 +40,8 @@ MAX_SIG_PAGES = 10  # newest-first fallback: a curve with >10k txs since launch 
 # Live runs enter ~255-419 s after launch (median ~300): GT indexing + WAIT_SECS + vetting.
 ENTRY_DELAY = 300
 RPC_THREADS = int(os.environ.get("RPC_THREADS", "10"))
+BATCH = int(os.environ.get("RPC_BATCH", "50"))
+BATCH_OK = BATCH > 1
 T_START = time.time()
 
 
@@ -57,6 +59,7 @@ def rpc(method, params):
         except requests.RequestException as e:
             time.sleep(2 * (i + 1)); continue
         if r.status_code == 429 or r.status_code >= 500:
+            calls["429"] = calls.get("429", 0) + 1
             time.sleep(3 * (i + 1)); continue
         j = r.json()
         if "error" in j:
@@ -79,6 +82,40 @@ def gt(path):
 def get_tx(sig):
     return rpc("getTransaction", [sig, {"encoding": "jsonParsed",
                                         "maxSupportedTransactionVersion": 1}])
+
+
+def get_txs(sigs):
+    """Fetch many transactions with JSON-RPC batches of BATCH (one HTTP request each).
+    Falls back to single parallel calls if the RPC refuses batches."""
+    global BATCH_OK
+    out = []
+    if BATCH_OK:
+        for k in range(0, len(sigs), BATCH):
+            body = [{"jsonrpc": "2.0", "id": n, "method": "getTransaction",
+                     "params": [sg, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 1}]}
+                    for n, sg in enumerate(sigs[k:k + BATCH])]
+            for i in range(6):
+                calls["batch"] = calls.get("batch", 0) + 1
+                try:
+                    r = requests.post(RPC, json=body, timeout=60)
+                except requests.RequestException:
+                    time.sleep(2 * (i + 1)); continue
+                if r.status_code == 429 or r.status_code >= 500:
+                    calls["429"] = calls.get("429", 0) + 1
+                    time.sleep(3 * (i + 1)); continue
+                j = r.json()
+                if not isinstance(j, list):
+                    log("batch refused:", str(j)[:200]); BATCH_OK = False
+                    break
+                byid = {x.get("id"): x.get("result") for x in j}
+                out += [byid.get(n) for n in range(len(body))]
+                break
+            if not BATCH_OK:
+                break
+        else:
+            return out
+    with ThreadPoolExecutor(RPC_THREADS) as ex:
+        return list(ex.map(get_tx, sigs))
 
 
 def keys(tx):
@@ -285,8 +322,7 @@ def main():
                 counts["too busy"] = counts.get("too busy", 0) + 1; continue
             if len(es) < 15:  # fewer than 15 trades -> fewer than 15 buyers -> SKIP
                 counts["SKIP (few trades)"] = counts.get("SKIP (few trades)", 0) + 1; continue
-            with ThreadPoolExecutor(RPC_THREADS) as ex:  # one-by-one fetches made runs take hours
-                txs = list(ex.map(lambda x: get_tx(x["signature"]), es[-300:]))
+            txs = get_txs([x["signature"] for x in es[-300:]])
             if i < 12:
                 log(f"timing #{i}: {len(txs)} txs fetched by {time.time() - ts:.1f}s")
             trades = [tr for t in txs if t for tr in [trade_from_tx(t, mint, curve)] if tr]
