@@ -1,6 +1,11 @@
 name: tracker
 on:
   workflow_dispatch:
+    inputs:
+      test_alert:
+        description: "Send the 'Tracker online' test alert"
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -17,17 +22,34 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - run: pip install requests
-      - run: python Tracker.py
+      - run: pip install -r requirements.txt
+      # The script has its own 20-min budget; this step limit is a backstop that still
+      # leaves time for the Save step, which runs even if the script fails or is cut off.
+      - run: python -u Tracker.py
+        timeout-minutes: 22
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+          TRACKER_TEST_ALERT: ${{ inputs.test_alert && '1' || '0' }}
       - name: Save results
+        if: always()
         run: |
           git config user.name "tracker-bot"
           git config user.email "tracker-bot@users.noreply.github.com"
           git add results.csv bots.txt
-          git commit -m "results" || echo "nothing new"
-          git pull --rebase
-          git push
-
+          [ -f open_positions.json ] && git add open_positions.json || git add -u
+          git commit -m "results" || { echo "nothing new"; exit 0; }
+          for i in 1 2 3 4 5; do
+            git pull --rebase && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          echo "::error::could not push results after 5 tries"
+          exit 1
+      - name: Alert on failure
+        if: failure() || cancelled()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          [ -n "$NTFY_TOPIC" ] || exit 0
+          curl -s -m 10 -d "Tracker run ${{ github.run_id }} failed or was cut off (job status: ${{ job.status }}). Check Actions." "https://ntfy.sh/$NTFY_TOPIC" >/dev/null || true
