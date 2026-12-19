@@ -1,0 +1,34 @@
+name: sniper-tape-backtest
+on:
+  push:
+    branches: [claude/project-thread-hwepkd]
+    paths: [backtest/sniper_tape_backtest.py, .github/workflows/sniper-tape-backtest.yml]
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "hours_from hours_to sample"
+        default: "2 26 2000"
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: |
+          read -r A B C <<< "$ARGS"
+          for x in "$A" "$B" "$C"; do [[ "$x" =~ ^[0-9.]+$ ]] || { echo "bad args"; exit 1; }; done
+          python -u backtest/sniper_tape_backtest.py "$A" "$B" "$C"
+        env:
+          ARGS: ${{ inputs.args || '2 26 2000' }}
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sniper-tape-backtest
+          path: backtest/sniper_tape_out.csv

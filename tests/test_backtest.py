@@ -48,3 +48,19 @@ def test_shared_vault_is_not_the_trader():
     for side in ("preTokenBalances", "postTokenBalances"):
         tx["meta"][side][0]["owner"] = "VAULT"  # tokens held by a vault, not the curve PDA
     assert B.trade_from_tx(tx, "M", "C")["attributes"]["tx_from_address"] == "W"
+
+
+def test_tape_sim_uses_tracker_exits():
+    _a, sys.argv = sys.argv, ["x"]
+    import sniper_tape_backtest as TB
+    sys.argv = _a
+    t0 = 1_000_000
+    def tr(dt, side, p, who):
+        return {"blockTimeMs": (t0 + dt) * 1000, "blockId": "1", "txIndex": dt, "eventIndex": 0,
+                "kind": "swap", "venue": "pump", "side": side, "priceQuote": str(p),
+                "valueNative": "0.1", "trader": {"address": who}}
+    trs = [tr(i, "buy", 3e-8, f"w{i}") for i in range(1, 31)]        # 30 buyers, even sizes
+    trs += [tr(300, "buy", 3e-8, "x"), tr(400, "buy", 9.5e-8, "y")]   # entry 3e-8, then 3.2x
+    r = TB.simulate("M", t0, trs, set())
+    assert r and r["verdict"] == "PASS" and r["exit"].startswith("3x")
+    assert TB.simulate("M", t0, None, set()) is None
