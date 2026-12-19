@@ -34,6 +34,7 @@ H_FROM, H_TO, SAMPLE = (float(sys.argv[1]) if len(sys.argv) > 1 else 2,
                         float(sys.argv[2]) if len(sys.argv) > 2 else 26,
                         int(sys.argv[3]) if len(sys.argv) > 3 else 400)
 calls = {"rpc": 0, "gt": 0}
+counts_g = {}  # diagnostics: anchor use, SKIP flags
 MAX_SIG_PAGES = 40  # newest-first paging: a curve with >40k txs since launch is skipped
 # Live runs enter ~255-419 s after launch (median ~300): GT indexing + WAIT_SECS + vetting.
 ENTRY_DELAY = 300
@@ -118,8 +119,30 @@ def trade_from_tx(tx, mint, curve):
                            "block_timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(tx["blockTime"]))}}
 
 
-def early_sigs(curve, t0, until):
-    """Signatures on the curve between t0 and until (oldest first). None if too busy."""
+def early_sigs(curve, t0, until, anchor=None, create_sig=None):
+    """Signatures on the curve between t0 and until (oldest first). None if too busy.
+    anchor: a signature from slightly after `until` (another launch's create). Paging the
+    curve backwards from it reaches launch in one or two pages instead of walking back from
+    now, so busy coins (the runners) aren't dropped. Falls back to walking from now if the
+    RPC ignores an anchor that doesn't touch the address."""
+    if anchor:
+        out, before = [], anchor
+        for _ in range(5):
+            opts = {"limit": 1000, "before": before}
+            if create_sig:
+                opts["until"] = create_sig
+            sigs = rpc("getSignaturesForAddress", [curve, opts])
+            if sigs and max(x.get("blockTime") or 0 for x in sigs) > until + 30:
+                counts_g["anchor ignored"] = counts_g.get("anchor ignored", 0) + 1
+                break  # RPC started from now, not from the anchor
+            out += [x for x in sigs if x.get("blockTime") and t0 <= x["blockTime"] <= until
+                    and not x.get("err")]
+            if create_sig and len(sigs) < 1000 or not sigs or sigs[-1].get("blockTime", 0) < t0:
+                counts_g["anchor ok"] = counts_g.get("anchor ok", 0) + 1
+                if create_sig:
+                    out.append({"signature": create_sig, "blockTime": t0})
+                return sorted(out, key=lambda x: x["blockTime"])
+            before = sigs[-1]["signature"]
     out, before = [], None
     for _ in range(MAX_SIG_PAGES):
         opts = {"limit": 1000}
@@ -199,7 +222,7 @@ def main():
         sigs = rpc("getSignaturesForAddress", [MINT_AUTH, opts])
         if not sigs:
             break
-        creates += [s["signature"] for s in sigs
+        creates += [(s["blockTime"], s["signature"]) for s in sigs
                     if s.get("blockTime") and lo_t <= s["blockTime"] <= hi_t and not s.get("err")]
         before = sigs[-1]["signature"]
         if sigs[-1].get("blockTime", now) < lo_t:
@@ -207,11 +230,14 @@ def main():
     log(f"{len(creates)} launches in window {H_FROM}-{H_TO}h ago")
     random.seed(42)
     sample = random.sample(creates, min(SAMPLE, len(creates)))
+    by_time = sorted(creates)
+    times = [t for t, _ in by_time]
     bots = T.load_bots()
     rows, counts, checked = [], {}, False
     out = open("backtest/sniper_out.csv", "w", newline="")
     w = None
-    for i, sig in enumerate(sample):
+    import bisect
+    for i, (_, sig) in enumerate(sample):
         try:
             tx = get_tx(sig)
             l = tx and launch_from_create(tx)
@@ -221,7 +247,11 @@ def main():
             if not checked:
                 log("mint-authority check OK: first create =", l[0], "curve", l[1]); checked = True
             mint, curve, t0 = l
-            es = early_sigs(curve, t0, t0 + T.WAIT_SECS)
+            if not mint.endswith("pump"):
+                counts_g["mint not *pump"] = counts_g.get("mint not *pump", 0) + 1
+            k = bisect.bisect_right(times, t0 + T.WAIT_SECS + 5)
+            anchor = by_time[k][1] if k < len(by_time) else None
+            es = early_sigs(curve, t0, t0 + T.WAIT_SECS, anchor, sig)
             if es is None:
                 if not counts.get("too busy"):
                     log("too busy example: curve", curve, "mint", mint)
@@ -232,6 +262,12 @@ def main():
             v = T.vet(trades, bots)
             counts[v["verdict"]] = counts.get(v["verdict"], 0) + 1
             if v["verdict"] == "SKIP":
+                for fl in v["flags"]:
+                    fl = "known bots" if fl.startswith("known bots") else fl
+                    counts_g["flag: " + fl] = counts_g.get("flag: " + fl, 0) + 1
+                if counts.get("SKIP", 0) <= 3:
+                    log("SKIP example:", mint, v["flags"], "buyers", v["buyers"], "top", round(v["top"]),
+                        "per", round(v["per"], 1), "buy", round(v["buy_total"], 2), "sell", round(v["sell_total"], 2))
                 continue
             t_entry = t0 + ENTRY_DELAY
             j = gt(f"/pools/{curve}/ohlcv/minute?aggregate=1&limit=60&currency=token&token=base"
@@ -255,8 +291,9 @@ def main():
             counts["error"] = counts.get("error", 0) + 1
             log("error:", type(e).__name__, str(e)[:120])
         if i % 25 == 0:
-            log(f"{i}/{len(sample)} done | {counts} | trades {len(rows)} | calls {calls}")
+            log(f"{i}/{len(sample)} done | {counts} | trades {len(rows)} | calls {calls} | {counts_g}")
     log("FINAL counts:", counts, "| calls:", calls)
+    log("diagnostics:", counts_g)
     seen = sum(counts.values())
     busy = counts.get("too busy", 0)
     log(f"too busy (skipped, likely the biggest runners): {busy}/{seen} = "
