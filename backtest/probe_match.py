@@ -6,7 +6,7 @@ recs = [json.loads(l) for f in sorted(glob.glob("data/fast-*.jsonl.gz")) for l i
 recs = [r for r in recs if r.get("mint") and r.get("trades") and r.get("complete") is not False
         and not r.get("truncated") and len(r["trades"]) >= 15]
 random.seed(1)
-for r in random.sample(recs, 3):
+for r in random.sample(recs, 1):
     mint, t0 = r["mint"], r["t0"]; curve = C.curve_of(mint)
     tape = [x for x in TB.tape(mint, t0 - 5) if x.get("kind") == "swap" and t0 - 2 <= x["blockTimeMs"] / 1000 < t0 + 300]
     tids = {x["txId"] for x in tape}
@@ -22,6 +22,9 @@ for r in random.sample(recs, 3):
         got = F.trades_from([tx], mint, curve)
         if not got:
             m = tx["meta"]; ks = F.keys(tx); ci = ks.index(curve) if curve in ks else None
+            if sum(reasons.values()) < 2:
+                print("   FAIL tx", s[:20], "curve idx", ci, "pre", [(b.get("owner"), b["mint"][:6], b["uiTokenAmount"].get("uiAmount")) for b in m.get("preTokenBalances") or []],
+                      "post", [(b.get("owner"), b["mint"][:6], b["uiTokenAmount"].get("uiAmount")) for b in m.get("postTokenBalances") or []])
             reasons[("curve in keys" if ci is not None else "curve NOT in keys",
                      "dSOL=0" if ci is not None and m["postBalances"][ci] == m["preBalances"][ci] else "dSOL ok",
                      "tok bal rows %d" % len([b for b in (m.get("postTokenBalances") or []) if b["mint"] == mint]))] += 1
