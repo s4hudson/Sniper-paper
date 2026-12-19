@@ -274,7 +274,11 @@ def main():
                 counts_g["mint not *pump"] = counts_g.get("mint not *pump", 0) + 1
             k = bisect.bisect_right(times, t0 + T.WAIT_SECS + 5)
             anchor = by_time[k][1] if k < len(by_time) else None
+            ts, c0 = time.time(), calls["rpc"]
             es = early_sigs(curve, t0, t0 + T.WAIT_SECS, anchor, sig)
+            if i < 12:
+                log(f"timing #{i}: sigs {time.time() - ts:.1f}s {calls['rpc'] - c0} calls, "
+                    f"{'busy' if es is None else len(es)} sigs, anchor={counts_g}")
             if es is None:
                 if not counts.get("too busy"):
                     log("too busy example: curve", curve, "mint", mint)
@@ -283,6 +287,8 @@ def main():
                 counts["SKIP (few trades)"] = counts.get("SKIP (few trades)", 0) + 1; continue
             with ThreadPoolExecutor(RPC_THREADS) as ex:  # one-by-one fetches made runs take hours
                 txs = list(ex.map(lambda x: get_tx(x["signature"]), es[-300:]))
+            if i < 12:
+                log(f"timing #{i}: {len(txs)} txs fetched by {time.time() - ts:.1f}s")
             trades = [tr for t in txs if t for tr in [trade_from_tx(t, mint, curve)] if tr]
             v = T.vet(trades, bots)
             counts[v["verdict"]] = counts.get(v["verdict"], 0) + 1
@@ -295,8 +301,11 @@ def main():
                         "per", round(v["per"], 1), "buy", round(v["buy_total"], 2), "sell", round(v["sell_total"], 2))
                 continue
             t_entry = t0 + ENTRY_DELAY
+            tg = time.time()
             j = gt(f"/pools/{curve}/ohlcv/minute?aggregate=1&limit=60&currency=token&token=base"
                    f"&before_timestamp={int(t_entry + T.HOLD_SECS + 120)}")
+            if counts.get("PASS", 0) + counts.get("WATCH", 0) <= 5:
+                log(f"timing: GT candles {time.time() - tg:.1f}s")
             cs = sorted(j.get("data", {}).get("attributes", {}).get("ohlcv_list") or [])
             sim = simulate(cs, t_entry)
             if not sim:
