@@ -241,7 +241,7 @@ def oldest_sig(addr, max_pages):
 
 def get_tx(sig):
     return rpc("getTransaction", [sig, {"encoding": "jsonParsed",
-                                        "maxSupportedTransactionVersion": 0}])
+                                        "maxSupportedTransactionVersion": 1}])
 
 
 def first_key(tx):

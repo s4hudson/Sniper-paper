@@ -15,7 +15,7 @@ How it works
 
 Known gaps: the insider check is not replayed (it only labels trades, it doesn't block
 them); bots.txt is today's list (slight lookahead); 1-minute candles are coarser than the
-live 5-second checks; launches with more than ~5,000 transactions are skipped.
+live 5-second checks; launches with more than ~10,000 transactions are skipped.
 """
 import csv, json, math, os, random, statistics as st, sys, time
 import requests
@@ -69,7 +69,7 @@ def gt(path):
 
 def get_tx(sig):
     return rpc("getTransaction", [sig, {"encoding": "jsonParsed",
-                                        "maxSupportedTransactionVersion": 0}])
+                                        "maxSupportedTransactionVersion": 1}])
 
 
 def keys(tx):
@@ -109,7 +109,7 @@ def trade_from_tx(tx, mint):
 def early_sigs(curve, t0, until):
     """Signatures on the curve between t0 and until (oldest first). None if too busy."""
     out, before = [], None
-    for _ in range(5):
+    for _ in range(10):
         opts = {"limit": 1000}
         if before:
             opts["before"] = before
@@ -204,6 +204,8 @@ def main():
             mint, curve, t0 = l
             es = early_sigs(curve, t0, t0 + T.WAIT_SECS)
             if es is None:
+                if not counts.get("too busy"):
+                    log("too busy example: curve", curve, "mint", mint)
                 counts["too busy"] = counts.get("too busy", 0) + 1; continue
             if len(es) < 15:  # fewer than 15 trades -> fewer than 15 buyers -> SKIP
                 counts["SKIP (few trades)"] = counts.get("SKIP (few trades)", 0) + 1; continue
