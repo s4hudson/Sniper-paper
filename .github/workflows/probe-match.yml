@@ -1,0 +1,20 @@
+name: probe-match
+on:
+  push:
+    branches: [claude/project-thread-hwepkd]
+    paths: [backtest/probe_match.py]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt solders==0.29.0 && python -u backtest/probe_match.py
+        env:
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}

@@ -1,0 +1,31 @@
+name: sniper-backtest
+on:
+  workflow_dispatch:
+    inputs:
+      args:
+        description: "hours_from hours_to sample"
+        default: "2 26 400"
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt solders==0.29.0
+      - run: |
+          read -r A B C <<< "$ARGS"
+          for x in "$A" "$B" "$C"; do [[ "$x" =~ ^[0-9.]+$ ]] || { echo "bad args"; exit 1; }; done
+          python -u backtest/sniper_backtest.py "$A" "$B" "$C"
+        env:
+          ARGS: ${{ inputs.args || '2 26 400' }}
+          HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sniper-backtest
+          path: backtest/sniper_out.csv
