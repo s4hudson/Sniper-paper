@@ -41,3 +41,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-20 03:32,elf / SOL,PASS,34,2.2,16,28,21,14,time stop,0,2,clean,0,21,427,7,74tgSSGETZJ9XZJzpaRpYuYYtPEjGwbDU6ukomLgumS2,9L22KwbhqTukKu6QtRh9f2aPXKr22vgTMJtk7uk4pump,chain
 2026-12-20 03:49,JEW / SOL,PASS,28,1.6,16,14,22,15,time stop,42,1,clean,0,5,386,7,G7dCtu681513LgxKnEuqxf1zyghXAuaSh4ZeKTHkH9SG,BDxS6V5va5Gpo94c4A4D7yDdHjM52ygGj8dZERJLpump,chain
 2026-12-20 06:00,CrazyFrog / SOL,WATCH,24,1.9,13,-4,0,-7,stale price,34,0,not checked,0,0,367,7,HUVpegGFGXm7iTvhk8cK9afGA7t6YyddhYmRg5MzDi7V,Bso33wgHq7Fh6o2wrEJf2gbhQjcCsyWBbjtKj7mfpump,chain
+2026-12-20 16:57,Unwrap / SOL,PASS,103,2.4,7,3,3,-57,stop 399s,64,4,clean,-50,13,294,7,GqzAKC1DAJMd9FAXZg4Ee4Pe31n64YkMfhdXDpQm7taN,H1nfgXNrFP9RXoJKfj8HjeZ2TVwx1s6MCVGMYspCpump,chain
