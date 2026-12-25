@@ -59,3 +59,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-24 11:46,PR / SOL,PASS,42,1.8,11,6,0,-7,time stop,53,1,clean,-0,3,426,7,81Z8NC7wHYR8AKRbCCvVGh7DrMDC43EQAFwXVutqNRxi,7HAXysdBR2TTdm3T7RFRozbEdrotcph8wTHu2nm8pump,chain
 2026-12-24 23:11,JA / SOL,PASS,70,2.6,6,29,23,-45,stop 279s,122,0,clean,-38,6,279,7,2jWK5ePSu3PBy8edjGQisfFn892ErCRG2GT9rAkPTyCx,2WqkMFmdVrMLZXWgRF2Ua2jDx5VVTa8tEjEQmkMipump,chain
 2026-12-25 12:16,ARENA / SOL,WATCH,22,1.4,13,52,19,12,time stop,43,3,clean,-33,9,316,7,AN9pzg6PRTxWKZvvCmBStfPrttGG3xNJnrsqQvtspFQ4,8fUcw7SjFMoraWxEjyBQo87soyHrztty4urMGCXjpump,chain
+2026-12-25 12:43,PAPERPAWS / SOL,PASS,104,1.5,11,14,0,-58,stop 420s,62,1,clean,-51,23,436,7,CfVD5uk41TiBrzVQx81WH4YJH6HWs1qtiegih5Z5rnNn,CfEFzXh61Ywh1p2FQqmTzfLLHzZrJ8fz4BHUVaqfpump,chain
