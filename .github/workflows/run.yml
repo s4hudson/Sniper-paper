@@ -1,6 +1,11 @@
 name: tracker
 on:
   workflow_dispatch:
+    inputs:
+      test_ping:
+        description: "Send one test push to your phone at the start of this run"
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -22,6 +27,7 @@ jobs:
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           HELIUS_KEY: ${{ secrets.HELIUS_KEY }}
+          TEST_PING: ${{ inputs.test_ping && '1' || '' }}
       - name: Save results
         run: |
           git config user.name "tracker-bot"

@@ -207,7 +207,9 @@ except FileNotFoundError:
     bots = set()
 bots |= SEED_BOTS
 
-if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+# Opt-in only: the 15-min scheduler also starts runs with workflow_dispatch, so keying this on
+# the event name sent a "test run" push on every single run (96 a day).
+if os.environ.get("TEST_PING"):
     notify("Tracker v5 online (test run). Insider check: " + ("ON" if HKEY else "OFF - no key"))
 
 seen, pools, skipped_quote = set(), [], 0
