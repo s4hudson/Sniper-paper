@@ -62,3 +62,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-25 12:43,PAPERPAWS / SOL,PASS,104,1.5,11,14,0,-58,stop 420s,62,1,clean,-51,23,436,7,CfVD5uk41TiBrzVQx81WH4YJH6HWs1qtiegih5Z5rnNn,CfEFzXh61Ywh1p2FQqmTzfLLHzZrJ8fz4BHUVaqfpump,chain
 2026-12-25 14:47,SANTA / SOL,PASS,38,2.1,14,-7,0,-8,time stop,31,1,clean,-1,1,360,7,Hdqp9HNx9ZBqFK5hBpbK8U2LoAwA3ZZFWmGzdksx37bj,8UYd9yo88iPj3hyhajjd7XHvH4CQNEKagXvKoLyDpump,chain
 2026-12-27 01:21,DIH / SOL,PASS,116,2.6,18,112,0,-7,graduated 5s,249,1,clean,0,0,253,7,6raT6yNhX3q5GgeKLA9soSAuCAyhVnYnXwoiFBaVvpr8,HvBxkrGb1fwG2iEqyfDxcukgcGaHc8nwc75CtVsSpump,chain
+2026-12-27 11:01,mort / SOL,PASS,33,2.3,17,-34,0,-7,time stop,33,0,clean,-0,1,336,7,HDb2VJ1wnMABku1xTSB2KSULs1DtZtXpvaRTac4Bt5Ro,7qUmUrAwkaZdY33TxZhEgavqMrjXRDLrx4NgwHgEP6Dv,chain
