@@ -17,7 +17,9 @@ Filters (fixed rules; change here, never loosen to get more alerts):
   Rug (hard fail): mint authority set, freeze authority set, top-10 wallets > 30%, any wallet > 10%;
                    free mode also: bundlers > 20%, dev > 5%, snipers > 10%
   Mover (free mode): on the 5m Movers board with >= +50% in 5m, >= 150 buyers, buy/sell volume >= 1.1
-  Risk score 0-5 (top10 > 20%, a wallet > 5%, MC < $30K, single caller, no pump.fun stats): > 3 not sent
+  Risk score 0-5 (top10 > 20%, a wallet > 5%, MC < $30K, single caller, no pump.fun stats): > 3 rejected.
+  Phone pushes: only risk 0, once per coin (Dec 2026: pushing every flagged coin was ~300 a day).
+  Everything else that passes is still logged as an "alert" event with pushed=false.
   Free-mode caller record: own tally of each caller's peak multiple per call (calls older than 1h),
   same thresholds as the leaderboard. Until a caller has 5 scored calls only the crowd/mover rules fire.
 """
@@ -44,7 +46,8 @@ MC_MIN, MC_MAX = 15_000, 1_000_000
 TOP10_MAX, ONE_WALLET_MAX = 30.0, 10.0
 PF_MAX = dict(bundler_share_bps=20, dev_share_bps=5, sniper_share_bps=10, top10_share_bps=30)
 MOVER_CH5M, MOVER_BUYERS, MOVER_BS = 50, 150, 1.1
-MAX_RISK = 3                  # alerts scoring 4-5 on the risk score are logged, not sent
+MAX_RISK = 3                  # coins scoring 4-5 on the risk score are rejected
+PUSH_MAX_RISK = 0             # only flagged coins at or below this are pushed; the rest are logged only
 STALE_MINUTES = 15            # no callouts for this long -> warn once
 FAIL_ALERT_AFTER = 5          # consecutive failures before a failure alert
 SYSTEM = "11111111111111111111111111111111"
@@ -169,6 +172,15 @@ def notify(html, plain=None):
 
 def esc(s):
     return str(s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def push_alert(st, mint, risk, text):
+    """Push a flagged coin only if it is low risk and was never pushed before.
+    Returns (pushed, delivered); delivered is None when no push was attempted."""
+    if risk > PUSH_MAX_RISK or (st["alerted"].get(mint) or {}).get("pushed"):
+        return False, None
+    ok = notify(text)
+    return ok, ok
 
 
 # ---------- filters ----------
@@ -326,13 +338,16 @@ def handle(c, st, callers, live=True):
     if fails:
         log("reject", mint=mint, why="rug", fails=fails)
         return
-    if not send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
+    sent = send_alert(st, c, pos, co, cq, n_callers, facts, mc, prev)
+    if sent is None:
         return
-    st["alerted"][mint] = {"mc": mc, "ts": now(), "sym": c.get("symbol")}
+    st["alerted"][mint] = {"mc": mc, "ts": now(), "sym": c.get("symbol"),
+                           "pushed": sent or bool(prev and prev.get("pushed"))}
     save_state(st)
 
 
-def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
+def send_alert(st, c, pos, co, cq, n_callers, facts, mc, prev):
+    """Returns None if rejected on risk, else whether a push was delivered."""
     mint, sym = c["coinMint"], esc(c.get("symbol"))
     stats = cq[1] if cq else {}
     caller = esc(pos.get("userName"))
@@ -341,7 +356,7 @@ def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
                 bool(facts.get("no_pf_stats"))])  # 0 best .. 5 worst
     if risk > MAX_RISK:
         log("reject", mint=mint, why="risk", risk=risk)
-        return False
+        return None
     lines = [
         f"<b>{esc(c.get('coinName'))} (${sym})</b>" + (" - MC doubled since last alert" if prev else ""),
         f"<code>{mint}</code>",
@@ -357,9 +372,9 @@ def send_alert(c, pos, co, cq, n_callers, facts, mc, prev):
         f'<a href="https://pump.fun/coin/{mint}">pump.fun</a> | <a href="https://solscan.io/token/{mint}">Solscan</a>',
         f"Detected {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC. Lead only, not a trade signal.",
     ]
-    ok = notify("\n".join(lines))
-    log("alert", mint=mint, sym=c.get("symbol"), delivered=ok, risk=risk)
-    return True
+    pushed, ok = push_alert(st, mint, risk, "\n".join(lines))
+    log("alert", mint=mint, sym=c.get("symbol"), pushed=pushed, delivered=ok, risk=risk, mc=round(mc))
+    return pushed
 
 
 def callout_age(c):
@@ -497,9 +512,10 @@ def movers(st):
             f'<a href="https://pump.fun/coin/{mint}">pump.fun</a> | <a href="https://solscan.io/token/{mint}">Solscan</a>',
             f"Detected {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC. Lead only, not a trade signal.",
         ]
-        ok = notify("\n".join(lines))
-        log("alert", kind="mover", mint=mint, sym=x.get("symbol"), delivered=ok, risk=risk)
-        st["alerted"][mint] = {"mc": mc, "ts": now(), "sym": x.get("symbol")}
+        pushed, ok = push_alert(st, mint, risk, "\n".join(lines))
+        log("alert", kind="mover", mint=mint, sym=x.get("symbol"), pushed=pushed, delivered=ok, risk=risk, mc=round(mc))
+        st["alerted"][mint] = {"mc": mc, "ts": now(), "sym": x.get("symbol"),
+                               "pushed": pushed or bool(prev and prev.get("pushed"))}
         save_state(st)
 
 
@@ -549,7 +565,7 @@ def main():
     st = load_state()
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if st["heartbeat_day"] != day:
-        notify(f"pump.fun callout watch running ({day}). Alerts in the last 24h: "
+        notify(f"pump.fun callout watch running ({day}). Coins flagged in the last 24h: "
                f"{sum(1 for v in st['alerted'].values() if v.get('ts', 0) > now() - 86400)}")
         st["heartbeat_day"] = day
     callers = Callers(st)
