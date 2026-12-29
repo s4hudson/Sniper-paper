@@ -65,3 +65,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-27 11:01,mort / SOL,PASS,33,2.3,17,-34,0,-7,time stop,33,0,clean,-0,1,336,7,HDb2VJ1wnMABku1xTSB2KSULs1DtZtXpvaRTac4Bt5Ro,7qUmUrAwkaZdY33TxZhEgavqMrjXRDLrx4NgwHgEP6Dv,chain
 2026-12-28 10:30,Scout / SOL,INSIDER,18,1.6,22,55,0,-7,time stop,59,2,3 buyers share a funder,-0,1,287,7,8Kqn3GKmSEnPAzeThJRQ77w3NnVHjbemL5hKH4jdefPz,Bsh233pEgmtfCaSZWmNb9uz6XeQ5sQ28Chdhjj9jpump,chain
 2026-12-28 12:16,Recorder / SOL,WATCH,22,3.5,23,0,0,-7,stale price,31,0,clean,0,0,382,7,6eFdKMhTGF1a8ekmgJzbvfBxjVBbK9V8rLUboBquSfrt,A39LQ17P4BmJdp8dBaVkNAaFUJnaqcpZ2wADjPjtpump,chain
+2026-12-29 01:55,Probation360 / SOL,PASS,138,2.2,10,251,62,-42,stop 208s,245,2,clean,-35,40,479,7,2iWfyDRjcmRy5iLkeLhtP8fziaaEgMnEPXw4r29hsQVb,GWrR4VxQsFq7YH1QG3gDtntSvKrnF76vBpDXwatNpump,chain
