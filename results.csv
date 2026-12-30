@@ -68,3 +68,5 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2026-12-29 01:55,Probation360 / SOL,PASS,138,2.2,10,251,62,-42,stop 208s,245,2,clean,-35,40,479,7,2iWfyDRjcmRy5iLkeLhtP8fziaaEgMnEPXw4r29hsQVb,GWrR4VxQsFq7YH1QG3gDtntSvKrnF76vBpDXwatNpump,chain
 2026-12-29 02:08,ENERGEXIS / SOL,PASS,67,4.5,7,109,0,-45,stop 124s,154,0,not checked,-38,14,447,7,BawPuxW6McvumiJV8ugVWjBwRP7ecMtimQQJVM1K4oX4,FjnqNq353vZK4iCfbr6ic147Zr6Ss2UXfTKYw9uGpump,chain
 2026-12-29 04:00,FODEL / SOL,WATCH,24,2.1,11,25,50,-1,time stop,46,0,clean,-13,15,418,7,6tg8sLZ4ZCtSe9bQ1CUvoAf1CDnKYcfy3RXUa5gUGETR,4JLDF6hpNTzmfntXhbvn5hWuy7QqZLXRgBrKkwy4t9G1,chain
+2026-12-30 01:32,BALL / SOL,PASS,29,1.6,25,17,0,-19,time stop,294,0,not checked,-12,8,310,7,ErkHjxZpph6ubSVh4Fxb6JwvnQdrAeqssYVNm9KNy7vn,AFybidvWZZsB4vr6eT69BjcXq6t6YJQwpVi9Smwzpump,chain
+2026-12-30 01:32,BALL / SOL,PASS,29,1.8,25,16,5,-8,time stop,294,0,not checked,-1,8,373,7,37E5YptZFLr2D4n5EcbQoLK27vFMvke9EmGvxz5YkH2i,4MxgP94nSEfgzSYUYHeXVo7uNBfUEM7WzaVBCPaqpump,chain
