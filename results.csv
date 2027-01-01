@@ -75,3 +75,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2027-01-01 12:46,SIXNAT / SOL,WATCH,16,2.2,30,21,27,-32,time stop,36,0,clean,-25,7,320,7,8QRfcDT18WMHYeD2BBctyQSKMFX4AaHjubioJkg2LoKj,57iQ5mmSorKdiCEZXWFecx7TgSvPndJrsppXynB5pump,chain
 2027-01-01 13:03,ZCOFFEE / SOL,INSIDER,17,3.8,24,11,9,1,time stop,32,1,3 buyers share a funder,-9,36,426,7,8GziPViqbqgFHpPSLtSsUuCozMFBR2dRFBeES5PD96xf,HuTs2Q4fdBgGRLUECu51UQ4oFVpAJAERAXKxtuhYpump,chain
 2027-01-01 21:16,SCRAMBLEBUG / SOL,WATCH,18,2.1,21,-8,0,-7,stale price,28,0,clean,0,0,397,7,3fATcWSLgUKMLmcnWYCzeoCNjzS1fRgqnvdp7NPP3sDX,4d5KHz19jrRaGMj8pfq9NffeCUAKmdGPF6a9xxgCpump,chain
+2027-01-01 21:33,scratchpad / SOL,PASS,52,2.3,9,-12,0,-8,time stop,39,3,clean,-1,2,372,7,CmgxTMM3MwGoisDa4CtYAaqdCv2RKCzKJ4bnFbLwvao4,FxcowmwQfp7D7VL9EXkyvLzoidBgm31Ns3ao86xrpump,chain
