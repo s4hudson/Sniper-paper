@@ -78,3 +78,4 @@ time_utc,token,verdict,buyers,trades_per_buyer,top_pct,runup_pct,peak_pct,net_pc
 2027-01-01 21:33,scratchpad / SOL,PASS,52,2.3,9,-12,0,-8,time stop,39,3,clean,-1,2,372,7,CmgxTMM3MwGoisDa4CtYAaqdCv2RKCzKJ4bnFbLwvao4,FxcowmwQfp7D7VL9EXkyvLzoidBgm31Ns3ao86xrpump,chain
 2027-01-01 23:17,Oil / SOL,WATCH,20,1.9,22,-34,0,-7,time stop,30,1,clean,-0,1,271,7,7hN4k4J2ECY9L3cBcBz4qBvTGNv1fo6jeVWRjFmRB6Mp,8C2x91X8pf9WigYmuGy7vK6RTgexjY5VExcp4fqSpump,chain
 2027-01-02 01:31,AI / SOL,WATCH,20,2.0,30,2,0,-7,stale price,42,1,clean,0,0,376,7,7ApdB2Ldmoody65kETUEdh4KTF3e7V8Fak3QT7cGkKSV,5BPAj34zZrWLf5tb8uZn3sMwUTwakKoEHzuE9yYNpump,chain
+2027-01-02 04:37,GOTE / SOL,PASS,118,2.5,14,37,0,-67,stop 5s,130,0,clean,-60,1,267,7,5qsTRVUZAoFfdyN3fVgMzBij4XCsLiYqZvKRtUpQrVU7,8pNqFMvtgcgshRFbDzyDJQ1hNRfaSwrWyzGRBSasAW6h,chain
